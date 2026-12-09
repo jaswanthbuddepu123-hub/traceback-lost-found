@@ -83,3 +83,42 @@ export function postItem(formData) {
     body: formData
   });
 }
+
+export function getClaim(claimId) {
+  return getJson(`/api/claims/${encodeURIComponent(claimId)}`);
+}
+
+export function verifyClaim(claimId, answers) {
+  return postJson(`/api/claims/${encodeURIComponent(claimId)}/verify`, { answers });
+}
+
+export function scheduleHandover(claimId, pickupLocation, pickupWindow) {
+  return postJson(`/api/claims/${encodeURIComponent(claimId)}/handover/schedule`, {
+    pickupLocation,
+    pickupWindow
+  });
+}
+
+export function confirmHandover(claimId, pin) {
+  return postJson(`/api/claims/${encodeURIComponent(claimId)}/handover/confirm`, { pin });
+}
+
+export function getNotifications() {
+  return getJson("/api/notifications");
+}
+
+export function markNotificationRead(notificationId) {
+  return patchJson(`/api/notifications/${encodeURIComponent(notificationId)}/read`, {});
+}
+
+export function getStaffTriage() {
+  return getJson("/api/staff/triage");
+}
+
+export function getAgentLogs() {
+  return getJson("/api/staff/logs?limit=50");
+}
+
+export function seedDemoData() {
+  return postJson("/api/staff/seed", {});
+}

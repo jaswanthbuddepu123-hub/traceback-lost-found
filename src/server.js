@@ -4,6 +4,7 @@ import { GoogleGenAI } from "@google/genai";
 import { getFirestore, getStorage, getBucket } from "./config/gcp.js";
 import { createFirestoreService } from "./services/firestoreService.js";
 import { createStorageService } from "./services/storageService.js";
+import { createMemoryServices } from "./services/memoryService.js";
 import { createGeminiService } from "./services/geminiService.js";
 import { createSeedService } from "./services/seedService.js";
 
@@ -12,23 +13,39 @@ if (env.GEMINI_API_KEY) {
   geminiClient = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
 }
 
-const firestore = createFirestoreService({ db: getFirestore() });
-let bucket = null;
-try {
-  bucket = getBucket();
-} catch {
-  bucket = null;
+let repository;
+let storage;
+let checkFirestore;
+if (env.DATA_STORE === "memory") {
+  ({ repository, storage } = createMemoryServices());
+  checkFirestore = async () => false;
+} else {
+  repository = createFirestoreService({ db: getFirestore() });
+  let bucket = null;
+  try {
+    bucket = getBucket();
+  } catch {
+    bucket = null;
+  }
+  storage = createStorageService({ bucket });
+  checkFirestore = async () => {
+    try {
+      await getFirestore().listCollections();
+      return true;
+    } catch {
+      return false;
+    }
+  };
 }
-const storage = createStorageService({ bucket });
 const gemini = createGeminiService({
   client: geminiClient,
   apiKey: env.GEMINI_API_KEY,
   model: env.GEMINI_MODEL
 });
-const seedService = createSeedService({ repository: firestore });
+const seedService = createSeedService({ repository });
 
 const app = createApp({
-  repository: firestore,
+  repository,
   storage,
   gemini,
   seedService,
@@ -36,14 +53,7 @@ const app = createApp({
   pinSecret: env.PIN_SECRET,
   enabledDemoLogin: env.ENABLE_DEMO_LOGIN,
   enabledDemoSeed: env.ENABLE_DEMO_SEED,
-  checkFirestore: async () => {
-    try {
-      await getFirestore().listCollections();
-      return true;
-    } catch {
-      return false;
-    }
-  }
+  checkFirestore
 });
 
 const server = app.listen(env.PORT, () => {

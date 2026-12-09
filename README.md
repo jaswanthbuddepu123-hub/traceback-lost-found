@@ -20,6 +20,12 @@ npm test
 npm start
 ```
 
+For an offline, disposable local demo, set `DATA_STORE=memory` in the
+process environment before `npm start`.
+The in-memory item, claim, notification, and image data is lost when the
+process stops. Firestore remains the default, and startup rejects the memory
+store when `NODE_ENV=production`.
+
 Check health locally:
 
 ```bash

@@ -11,6 +11,7 @@ const booleanFlagSchema = z
 const rawEnvSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  DATA_STORE: z.enum(["firestore", "memory"]).default("firestore"),
   GEMINI_API_KEY: z.string().trim().optional().default(""),
   GEMINI_MODEL: z.string().trim().optional().default("gemini-2.5-flash"),
   SESSION_SECRET: z.string().trim().optional().default(""),
@@ -36,6 +37,10 @@ export function loadEnv(source = process.env) {
 
   const config = { ...parsed.data };
   const isProd = config.NODE_ENV === "production";
+
+  if (isProd && config.DATA_STORE === "memory") {
+    throw new Error("Startup aborted: DATA_STORE=memory is only available outside production.");
+  }
 
   if (!config.SESSION_SECRET) {
     if (isProd) {

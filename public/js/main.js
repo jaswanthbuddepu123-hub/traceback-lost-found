@@ -1,15 +1,44 @@
-import { getJson, patchJson, postJson, postItem, setUnauthorizedHandler } from "./api.js";
+import {
+  confirmHandover,
+  getAgentLogs,
+  getClaim,
+  getJson,
+  getNotifications,
+  getStaffTriage,
+  markNotificationRead,
+  patchJson,
+  postJson,
+  postItem,
+  scheduleHandover,
+  seedDemoData,
+  setUnauthorizedHandler,
+  verifyClaim
+} from "./api.js";
 import { getCurrentUser, renderLogin, restoreSession, setCurrentUser, signOut } from "./auth.js";
 import {
   button,
   errorPanel,
+  emptyMessage,
+  field,
   feedControls,
+  handoverSummary,
+  icon,
   itemCard,
+  ledgerEntry,
+  loadingMessage,
+  lockedClaimCard,
   matchCard,
-  placeholderPanel,
+  notificationCard,
+  pendingHandoverCard,
   reportForm,
+  rankedMatchCard,
+  sectionError,
+  simulatedOutbox,
+  staffSection,
   stateBadge,
   toast,
+  verificationForm,
+  verificationResultBanner
 } from "./views.js";
 import {
   el,
@@ -19,15 +48,20 @@ import {
   validateImageFile,
   validateNote,
   validateTitle,
-  validateDescription
+  validateDescription,
+  claimActionMessage,
+  validatePickupText,
+  validatePin,
+  verificationResultVariant
 } from "./utils.js";
-
 const main = document.getElementById("main-content");
 const userArea = document.getElementById("user-area");
 const navigation = document.getElementById("primary-nav");
 const globalStatus = document.getElementById("global-status");
 const dialog = document.getElementById("confirm-dialog");
 let pendingToast = null;
+const verificationResults = new Map();
+let lastUnreadCount = null;
 
 function announce(message) {
   globalStatus.textContent = "";
@@ -73,6 +107,7 @@ function renderShell(user, route) {
     } catch (error) {
       announce(error.message || "Sign out could not be completed.");
     } finally {
+      lastUnreadCount = null;
       go("#login");
     }
   });
@@ -85,9 +120,26 @@ function renderShell(user, route) {
       ]
     : [
         ["Feed", "feed"], ["Report Lost", "report-lost"], ["Report Found", "report-found"],
-        ["My Cases", "cases"], ["Matches", "matches"], ["Alerts", "alerts"]
+        ["My Cases", "cases"], ["Alerts", "alerts"]
       ];
   navigation.append(...links.map(([label, path]) => routeLink(label, path, route)));
+  if (user.role !== "staff") refreshUnreadCount(user);
+}
+
+async function refreshUnreadCount(user) {
+  try {
+    const data = await getNotifications();
+    if (getCurrentUser()?.uid !== user.uid) return;
+    const count = (data.notifications || []).filter((notification) => !notification.read).length;
+    const alertsLink = navigation.querySelector('a[href="#alerts"]');
+    if (alertsLink) alertsLink.textContent = `Alerts (${count} unread)`;
+    if (lastUnreadCount !== count) {
+      announce(`You have ${count} unread alerts.`);
+      lastUnreadCount = count;
+    }
+  } catch {
+    if (getCurrentUser()?.uid === user.uid) announce("Unread alert count could not be loaded.");
+  }
 }
 
 function screen(title, children = []) {
@@ -453,10 +505,14 @@ function renderMatches(itemId = "") {
   grid.append(el("p", { className: "loading-message", textContent: "Checking matches…" }));
   page.append(el("h2", { className: "section-heading", textContent: "Ranked possible matches" }), grid);
   const path = itemId ? `/api/matches?itemId=${encodeURIComponent(itemId)}` : "/api/matches";
-  getJson(path).then((data) => {
+  Promise.all([getJson(path), getJson("/api/items?mineOnly=true")]).then(([data, ownItemData]) => {
     const matches = (data.matches || []).slice().sort((left, right) =>
       (right.scores?.total || 0) - (left.scores?.total || 0)
     );
+    const user = getCurrentUser();
+    const ownedLostIds = new Set((ownItemData.items || [])
+      .filter((item) => item.polarity === "LOST")
+      .map((item) => item.id));
     grid.removeAttribute("aria-busy");
     grid.replaceChildren();
     if (!matches.length) {
@@ -466,17 +522,449 @@ function renderMatches(itemId = "") {
       return;
     }
     for (const match of matches) {
-      const card = matchCard(match, {
+      const canClaim = user?.role !== "staff" && ownedLostIds.has(match.lostItemId);
+      const card = matchCard(match, canClaim ? {
         onAction(event) {
           startClaimForMatch(match, event.currentTarget);
         }
-      });
+      } : {});
       grid.append(card);
     }
   }).catch((error) => {
     grid.removeAttribute("aria-busy");
     grid.replaceChildren(errorPanel(error.message || "Unable to load matches.", () => renderMatches(itemId)));
   });
+}
+
+function showWorkflowError(container, message) {
+  let notice = container.querySelector(".request-error");
+  if (!notice) {
+    notice = el("p", { className: "error-summary request-error", role: "alert" });
+    container.prepend(notice);
+  }
+  notice.textContent = message;
+  notice.hidden = false;
+}
+
+function safeVerificationResult(result) {
+  if (!result ||
+      !["Verified", "Verifying", "Rejected_Locked"].includes(result.state) ||
+      typeof result.passed !== "boolean" ||
+      !Number.isInteger(result.attemptsRemaining) ||
+      typeof result.message !== "string") {
+    throw new Error("The verification result was invalid. Please try again from My Cases.");
+  }
+  return {
+    state: result.state,
+    passed: result.passed,
+    attemptsRemaining: result.attemptsRemaining,
+    message: result.message
+  };
+}
+
+function renderVerificationResult(claimId) {
+  const page = screen("Verification Result");
+  const result = verificationResults.get(claimId);
+  if (!result) {
+    page.append(el("div", { className: "empty-state", role: "status" }, [
+      icon("shield"),
+      el("p", { textContent: "This result is no longer available in this session. Return to My Cases to continue." })
+    ]));
+    const back = button("Back to My Cases", { className: "button button--primary" });
+    back.addEventListener("click", () => go("#cases"));
+    page.append(back);
+    return;
+  }
+
+  const variant = verificationResultVariant(result);
+  page.append(verificationResultBanner(result, variant));
+  const action = variant === "verified"
+    ? button("Go to Handover", { className: "button button--primary" })
+    : variant === "locked"
+      ? button("Back to My Cases", { className: "button button--secondary" })
+      : button("Try again with the same 3 questions", { className: "button button--primary" });
+  action.addEventListener("click", () => {
+    if (variant === "verified") go(`#handover/${claimId}`);
+    else if (variant === "locked") go("#cases");
+    else go(`#verify/${claimId}`);
+  });
+  page.append(action);
+}
+
+async function submitVerification(claimId, form, fields, submit, feedback) {
+  const errors = {};
+  const answers = [];
+  for (const input of fields) {
+    const answer = input.value.trim();
+    answers.push(answer);
+    if (answer.length < 1 || answer.length > 300) {
+      errors[input.name] = "Enter an answer between 1 and 300 characters.";
+    }
+  }
+  setFormErrors(form, errors);
+  if (Object.values(errors).some(Boolean)) return;
+
+  feedback.textContent = "Evaluating answers privately...";
+  feedback.hidden = false;
+  feedback.setAttribute("role", "status");
+  submit.disabled = true;
+  submit.textContent = "Evaluating answers privately...";
+  submit.setAttribute("aria-busy", "true");
+  try {
+    const result = safeVerificationResult(await verifyClaim(claimId, answers));
+    verificationResults.set(claimId, result);
+    go(`#verify-result/${claimId}`);
+  } catch (error) {
+    if (error.status === 423) {
+      verificationResults.set(claimId, {
+        state: "Rejected_Locked",
+        passed: false,
+        attemptsRemaining: 0,
+        message: "Verification locked after 3 unsuccessful attempts. For owner safety, further attempts on this item are blocked and helpdesk staff have been notified."
+      });
+      go(`#verify-result/${claimId}`);
+      return;
+    }
+    const message = error.status === 503
+      ? claimActionMessage(503)
+      : error.status === 429
+        ? claimActionMessage(429)
+        : error.status === 400
+          ? "Please answer all 3 questions before submitting."
+          : error.message || "Verification could not be completed. Please retry.";
+    feedback.textContent = message;
+    feedback.hidden = false;
+    feedback.setAttribute("role", "alert");
+    submit.disabled = false;
+    submit.textContent = "Submit Verification Answers";
+    submit.removeAttribute("aria-busy");
+  }
+}
+
+function renderVerification(claimId) {
+  const page = screen("Ownership Verification");
+  const content = el("div", { className: "workflow-content", "aria-busy": "true" }, [
+    loadingMessage("Loading verification questions…")
+  ]);
+  page.append(content);
+  getClaim(claimId).then(({ claim }) => {
+    if (claim.state === "Rejected_Locked") {
+      verificationResults.set(claimId, {
+        state: claim.state,
+        passed: false,
+        attemptsRemaining: claim.attemptsRemaining,
+        message: "Verification locked after 3 unsuccessful attempts. For owner safety, further attempts on this item are blocked and helpdesk staff have been notified."
+      });
+      go(`#verify-result/${claimId}`);
+      return;
+    }
+    if (!Array.isArray(claim.questions) || claim.questions.length !== 3) {
+      throw new Error("The verification questions could not be loaded.");
+    }
+    const intro = el("p", {
+      className: "lead",
+      textContent: "Answer these 3 questions about your item. Questions stay the same if you need to retry."
+    });
+    const { form, fields, submit } = verificationForm(claim);
+    const feedback = el("p", { className: "request-error", hidden: true });
+    form.append(feedback);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      submitVerification(claimId, form, fields.map((wrapper) => wrapper.querySelector("textarea")), submit, feedback);
+    });
+    content.removeAttribute("aria-busy");
+    content.replaceChildren(intro, form);
+  }).catch((error) => {
+    content.removeAttribute("aria-busy");
+    content.replaceChildren(errorPanel(error.message || "Could not load verification questions. Retry.", () => renderVerification(claimId)));
+  });
+}
+
+function updateUnreadCount(notifications) {
+  const count = notifications.filter((notification) => !notification.read).length;
+  const alertsLink = navigation.querySelector('a[href="#alerts"]');
+  if (alertsLink) alertsLink.textContent = `Alerts (${count} unread)`;
+  if (lastUnreadCount !== count) {
+    announce(`You have ${count} unread alerts.`);
+    lastUnreadCount = count;
+  }
+}
+
+function renderAlerts() {
+  const page = screen("Notifications & Alert Outbox");
+  const list = el("div", { className: "notification-list", "aria-busy": "true" }, [
+    loadingMessage("Loading notifications…")
+  ]);
+  const outbox = el("div");
+  page.append(
+    el("section", { className: "alerts-section" }, [
+      el("h2", { textContent: "In-app alerts" }),
+      list
+    ]),
+    outbox
+  );
+
+  async function loadNotifications() {
+    list.setAttribute("aria-busy", "true");
+    list.replaceChildren(loadingMessage("Loading notifications…"));
+    try {
+      const data = await getNotifications();
+      const notifications = data.notifications || [];
+      list.removeAttribute("aria-busy");
+      updateUnreadCount(notifications);
+      list.replaceChildren(...(notifications.length
+        ? notifications.map((notification) => notificationCard(notification, async (id, control) => {
+            control.disabled = true;
+            try {
+              await markNotificationRead(id);
+              announce("Notification marked as read.");
+              await loadNotifications();
+            } catch (error) {
+              control.disabled = false;
+              showWorkflowError(list, error.message || "Could not mark the notification as read.");
+            }
+          }))
+        : [emptyMessage("You're all caught up — no notifications yet.")]));
+      outbox.replaceChildren(simulatedOutbox(notifications));
+    } catch (error) {
+      list.removeAttribute("aria-busy");
+      list.replaceChildren(errorPanel(error.message || "Could not load notifications. Retry.", loadNotifications));
+    }
+  }
+  loadNotifications();
+}
+
+function renderHandover(claimId) {
+  const page = screen("Handover & Recovery");
+  const content = el("div", { className: "handover-content", "aria-busy": "true" }, [
+    loadingMessage("Loading handover details…")
+  ]);
+  page.append(content);
+
+  async function loadHandover() {
+    content.setAttribute("aria-busy", "true");
+    try {
+      const response = await getClaim(claimId);
+      const claim = response.claim;
+      const itemResponse = await getJson(`/api/items/${encodeURIComponent(claim.foundItemId)}`);
+      const item = itemResponse.item;
+      const user = getCurrentUser();
+      const isClaimant = typeof response.handoverPin === "string" && user?.role !== "staff";
+      const pin = claim.state === "Completed" ? null : (isClaimant ? response.handoverPin : null);
+      const children = [handoverSummary(claim, item, pin)];
+
+      if (claim.state === "Completed") {
+        children.push(el("div", {
+          className: "result-banner result-banner--verified",
+          role: "status",
+          "aria-live": "polite"
+        }, [icon("check"), el("p", { textContent: "Recovery Complete!" })]));
+      } else if (!isClaimant && ["Verified", "Handover_Scheduled"].includes(claim.state)) {
+        if (claim.state === "Verified") {
+          const scheduleForm = el("form", { className: "workflow-form", noValidate: true }, [
+            el("h2", { textContent: "Schedule pickup" }),
+            field({
+              id: "pickupLocation",
+              label: "Pickup location",
+              value: claim.pickupLocation || "",
+              required: true,
+              hint: "Enter 3 to 80 characters.",
+              attributes: { minLength: 3, maxLength: 80 }
+            }),
+            field({
+              id: "pickupWindow",
+              label: "Pickup window",
+              value: claim.pickupWindow || "",
+              required: true,
+              hint: "Enter 3 to 80 characters.",
+              attributes: { minLength: 3, maxLength: 80 }
+            }),
+            button("Save Schedule", { type: "submit", className: "button button--primary" })
+          ]);
+          scheduleForm.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            const location = scheduleForm.elements.namedItem("pickupLocation");
+            const windowField = scheduleForm.elements.namedItem("pickupWindow");
+            const locationError = validatePickupText(location.value);
+            const windowError = validatePickupText(windowField.value);
+            setFieldError(scheduleForm, location, locationError);
+            setFieldError(scheduleForm, windowField, windowError);
+            if (locationError || windowError) {
+              showWorkflowError(scheduleForm, "Please correct the highlighted pickup fields.");
+              return;
+            }
+            const control = scheduleForm.querySelector('[type="submit"]');
+            control.disabled = true;
+            try {
+              await scheduleHandover(claimId, location.value.trim(), windowField.value.trim());
+              announce("Pickup schedule saved.");
+              await loadHandover();
+            } catch (error) {
+              control.disabled = false;
+              showWorkflowError(scheduleForm, error.message || "Could not save the pickup schedule.");
+            }
+          });
+          children.push(scheduleForm);
+        }
+
+        const confirmForm = el("form", { className: "workflow-form", noValidate: true }, [
+          el("h2", { textContent: "Confirm handover" }),
+          ...(claim.state === "Verified" && user?.role !== "staff"
+            ? [el("p", {
+                className: "field-hint",
+                role: "status",
+                textContent: "Schedule pickup before confirming the handover."
+              })]
+            : []),
+          field({
+            id: "handoverPin",
+            label: "Claimant 6-digit PIN",
+            required: true,
+            hint: "Enter the 6-digit PIN shown by the claimant.",
+            attributes: {
+              inputMode: "numeric",
+              maxLength: 6,
+              autocomplete: "one-time-code",
+              pattern: "[0-9]{6}"
+            }
+          }),
+          button("Confirm Handover", {
+            type: "submit",
+            className: "button button--primary",
+            disabled: claim.state === "Verified" && user?.role !== "staff"
+          })
+        ]);
+        confirmForm.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const pinInput = confirmForm.elements.namedItem("handoverPin");
+          const pinError = validatePin(pinInput.value);
+          setFieldError(confirmForm, pinInput, pinError);
+          if (pinError) {
+            showWorkflowError(confirmForm, pinError);
+            return;
+          }
+          const control = confirmForm.querySelector('[type="submit"]');
+          control.disabled = true;
+          try {
+            await confirmHandover(claimId, pinInput.value);
+            pinInput.value = "";
+            announce("Recovery Complete!");
+            await loadHandover();
+          } catch (error) {
+            control.disabled = false;
+            showWorkflowError(confirmForm, error.status
+              ? claimActionMessage(error.status)
+              : error.message || "Handover could not be confirmed.");
+          }
+        });
+        children.push(confirmForm);
+      } else if (!isClaimant) {
+        children.push(el("p", {
+          className: "privacy-note",
+          role: "status",
+          textContent: "Handover actions are available after ownership is verified."
+        }));
+      }
+
+      content.removeAttribute("aria-busy");
+      content.replaceChildren(...children);
+    } catch (error) {
+      content.removeAttribute("aria-busy");
+      content.replaceChildren(errorPanel(error.message || "Could not load handover details. Retry.", loadHandover));
+    }
+  }
+  loadHandover();
+}
+
+function setFieldError(form, control, message) {
+  const error = form.querySelector(`#${control.id}-error`);
+  control.setAttribute("aria-invalid", message ? "true" : "false");
+  if (error) error.textContent = message || "";
+}
+
+function renderStaffTriage() {
+  const page = screen("Staff Helpdesk Triage");
+  const seedStatus = el("p", { className: "seed-status", role: "status", hidden: true });
+  const seedButton = button("Reset / Seed Demo Data", { className: "button button--primary" });
+  seedButton.addEventListener("click", async () => {
+    if (!await confirmAction(seedButton, "Reset and seed demo data?", "Seeded demo records will be replaced.")) return;
+    seedButton.disabled = true;
+    try {
+      const result = await seedDemoData();
+      seedStatus.textContent = `Seeded ${result.seededCount} demo items.`;
+      seedStatus.hidden = false;
+      await loadTriage();
+    } catch (error) {
+      seedStatus.textContent = error.status === 404
+        ? "Demo seeding is turned off on this server."
+        : error.message || "Demo data could not be seeded.";
+      seedStatus.hidden = false;
+    } finally {
+      seedButton.disabled = false;
+    }
+  });
+  const pendingContent = el("div");
+  const matchesContent = el("div");
+  const lockedContent = el("div");
+  const pendingSection = staffSection("Pending handovers", [pendingContent]);
+  const matchesSection = staffSection("Ranked matches", [matchesContent]);
+  const lockedSection = staffSection("Locked false-claim alerts", [lockedContent]);
+  page.append(seedButton, seedStatus, pendingSection, matchesSection, lockedSection);
+
+  async function loadTriage() {
+    pendingContent.replaceChildren(loadingMessage("Loading handovers…"));
+    matchesContent.replaceChildren(loadingMessage("Loading ranked matches…"));
+    lockedContent.replaceChildren(loadingMessage("Loading locked claims…"));
+    try {
+      const data = await getStaffTriage();
+      const handovers = data.pendingHandovers || [];
+      const matches = (data.matches || []).slice().sort((left, right) =>
+        (right.scores?.total || 0) - (left.scores?.total || 0)
+      );
+      const locked = data.lockedClaims || [];
+      pendingContent.replaceChildren(...(handovers.length
+        ? handovers.map((claim) => pendingHandoverCard(claim))
+        : [emptyMessage("No pending handovers.")]));
+      matchesContent.replaceChildren(...(matches.length
+        ? matches.map(rankedMatchCard)
+        : [emptyMessage("No ranked matches to review.")]));
+      lockedContent.replaceChildren(...(locked.length
+        ? locked.map(lockedClaimCard)
+        : [emptyMessage("No locked false-claim alerts.")]));
+    } catch (error) {
+      const retry = () => loadTriage();
+      pendingContent.replaceChildren(sectionError(error.message || "Could not load pending handovers.", retry));
+      matchesContent.replaceChildren(sectionError(error.message || "Could not load ranked matches.", retry));
+      lockedContent.replaceChildren(sectionError(error.message || "Could not load locked claims.", retry));
+    }
+  }
+  loadTriage();
+}
+
+function renderAgentLedger() {
+  const page = screen("Agent Activity Ledger");
+  const content = el("div", { "aria-busy": "true" }, [
+    loadingMessage("Loading agent activity…")
+  ]);
+  page.append(content);
+  async function loadLogs() {
+    content.setAttribute("aria-busy", "true");
+    try {
+      const data = await getAgentLogs();
+      const logs = data.logs || [];
+      content.removeAttribute("aria-busy");
+      content.replaceChildren(...(logs.length
+        ? [el("ol", {
+            className: "agent-ledger",
+            dataset: { testid: "agent-ledger-list" }
+          }, logs.map(ledgerEntry))]
+        : [emptyMessage("No agent activity has been recorded yet.")]));
+    } catch (error) {
+      content.removeAttribute("aria-busy");
+      content.replaceChildren(errorPanel(error.message || "Could not load the agent ledger. Retry.", loadLogs));
+    }
+  }
+  loadLogs();
 }
 
 function renderNotFound() {
@@ -520,23 +1008,12 @@ function renderRoute() {
     case "report-found": renderReport("FOUND"); break;
     case "cases": renderCases(); break;
     case "matches": renderMatches(parsed.query.itemId || ""); break;
-    case "verify":
-    case "verify-result":
-    case "alerts":
-    case "handover":
-    case "staff-triage":
-    case "agent-ledger":
-      const placeholder = placeholderPanel({
-        verify: "Ownership verification",
-        "verify-result": "Verification result",
-        alerts: "Notifications & simulated alerts",
-        handover: "Handover & recovery",
-        "staff-triage": "Staff helpdesk triage",
-        "agent-ledger": "Agent activity ledger"
-      }[route]);
-      main.replaceChildren(placeholder);
-      placeholder.querySelector("h1")?.focus();
-      break;
+    case "verify": renderVerification(parsed.params.id); break;
+    case "verify-result": renderVerificationResult(parsed.params.id); break;
+    case "alerts": renderAlerts(); break;
+    case "handover": renderHandover(parsed.params.id); break;
+    case "staff-triage": renderStaffTriage(); break;
+    case "agent-ledger": renderAgentLedger(); break;
     default: renderNotFound();
   }
   if (pendingToast) {

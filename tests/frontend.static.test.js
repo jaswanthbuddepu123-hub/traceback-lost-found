@@ -36,18 +36,22 @@ test("static app shell is semantic, external-only, safe, and lightweight", async
   assert.equal(scripts.length, 1);
   assert.match(scripts[0][1], /\bsrc="\/js\/main\.js"/i);
   assert.equal(scripts[0][2].trim(), "");
+  assert.doesNotMatch(html, /\b(?:src|href)=["']https?:\/\//i);
 
-  const forbidden = /\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\s*\(|new\s+Function\s*\()/i;
+  const forbidden = /\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\s*\(|new\s+Function\s*\(|localStorage|sessionStorage)/i;
   let totalBytes = 0;
+  let allSource = "";
   for (const file of files) {
     const extension = path.extname(file).toLowerCase();
     assert.equal([".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".woff", ".woff2", ".ttf", ".otf"].includes(extension), false);
     const info = await stat(file);
     totalBytes += info.size;
     const content = await readFile(file, "utf8");
+    allSource += `${content}\n`;
     assert.doesNotMatch(content, forbidden, `${path.relative(PUBLIC_DIR, file)} contains an unsafe DOM API`);
   }
   assert.ok(totalBytes < 150 * 1024, `public/ is ${totalBytes} bytes`);
+  assert.doesNotMatch(allSource, /\b(?:hiddenTraits|attemptHistory|grade|verdict)\b/i);
 });
 
 test("Express serves the shell, JavaScript, and CSS with same-origin CSP", async () => {

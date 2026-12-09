@@ -363,3 +363,218 @@ export function errorPanel(message, onRetry) {
   }
   return panel;
 }
+
+export function verificationForm(claim) {
+  const fields = claim.questions.map((question, index) => field({
+    id: `verification-answer-${index + 1}`,
+    label: `${index + 1}. ${question.prompt}`,
+    control: "textarea",
+    required: true,
+    hint: "Enter 1 to 300 characters.",
+    attributes: { minLength: 1, maxLength: 300, rows: 4 }
+  }));
+  const errorSummary = el("p", {
+    id: "form-error-summary",
+    className: "error-summary",
+    role: "alert",
+    tabIndex: -1,
+    hidden: true
+  });
+  const submit = button("Submit Verification Answers", {
+    type: "submit",
+    className: "button button--primary"
+  });
+  const form = el("form", {
+    className: "workflow-form",
+    noValidate: true,
+    dataset: { testid: "verification-form" }
+  }, [
+    errorSummary,
+    el("p", {
+      className: "attempt-count",
+      role: "status",
+      textContent: `Attempts remaining: ${claim.attemptsRemaining} of 3.`
+    }),
+    el("p", {
+      className: "privacy-note",
+      textContent: "For your privacy, details stay hidden. Questions stay the same if you need to retry."
+    }),
+    ...fields,
+    submit
+  ]);
+  return { form, fields, errorSummary, submit };
+}
+
+export function verificationResultBanner(result, variant) {
+  const heading = variant === "verified"
+    ? "Ownership Verified"
+    : variant === "locked"
+      ? "Claim Locked"
+      : "Verification unsuccessful";
+  const symbol = variant === "verified" ? "check" : variant === "locked" ? "x" : "warning";
+  return el("div", {
+    className: `result-banner result-banner--${variant}`,
+    role: variant === "verified" ? "status" : "alert",
+    "aria-live": variant === "verified" ? "polite" : "assertive"
+  }, [
+    icon(symbol),
+    el("div", { className: "result-copy" }, [
+      el("h2", { textContent: heading }),
+      el("p", {
+        className: "result-fields",
+        textContent: `State: ${result.state} · Passed: ${result.passed ? "Yes" : "No"} · Attempts remaining: ${result.attemptsRemaining}`
+      }),
+      el("p", { textContent: result.message })
+    ])
+  ]);
+}
+
+export function notificationCard(notification, onMarkRead) {
+  const card = el("article", {
+    className: `card notification-card${notification.read ? "" : " notification-card--unread"}`
+  }, [
+    el("div", { className: "card-heading" }, [
+      el("h3", { textContent: notification.title }),
+      el("span", { className: "notification-state", textContent: notification.read ? "Read" : "Unread" })
+    ]),
+    el("p", { textContent: notification.message }),
+    el("p", {
+      className: "item-meta",
+      textContent: notification.createdAt ? new Date(notification.createdAt).toLocaleString() : ""
+    })
+  ]);
+  if (!notification.read) {
+    const markRead = button("Mark as read", { className: "button button--secondary" });
+    markRead.addEventListener("click", () => onMarkRead(notification.id, markRead));
+    card.append(markRead);
+  }
+  return card;
+}
+
+export function simulatedOutbox(notifications) {
+  const entries = notifications.map((notification) => el("article", {
+    className: "card outbox-card"
+  }, [
+    el("h3", { textContent: notification.title }),
+    el("p", { textContent: `Email preview: ${notification.simulatedExternal?.emailText || ""}` }),
+    el("p", { textContent: `SMS preview: ${notification.simulatedExternal?.smsText || ""}` })
+  ]));
+  return el("section", { className: "outbox-section" }, [
+    el("h2", { textContent: "Simulated external outbox" }),
+    el("p", {
+      className: "privacy-note",
+      textContent: "Simulated: no real email or SMS sent."
+    }),
+    ...(entries.length ? entries : [el("p", { textContent: "No simulated messages yet." })])
+  ]);
+}
+
+export function handoverSummary(claim, item, handoverPin) {
+  const children = [
+    el("div", { className: "card-heading" }, [
+      el("h2", { textContent: `Recovery for ${claim.foundItemId}` }),
+      stateBadge(claim.state)
+    ])
+  ];
+  if (item?.imageAvailable) {
+    children.push(el("img", {
+      className: "item-image",
+      src: `/api/items/${item.id}/image`,
+      alt: `Uploaded photo of ${item.title} reported at ${item.zoneName || "campus"}`,
+      loading: "lazy",
+      decoding: "async"
+    }));
+  } else {
+    children.push(el("p", {
+      className: "item-meta",
+      textContent: "No authorized item photo is available."
+    }));
+  }
+  if (handoverPin) {
+    children.push(
+      el("div", { className: "pin-panel" }, [
+        el("p", { className: "eyebrow", textContent: "Your 6-digit recovery PIN" }),
+        el("p", { className: "recovery-pin", textContent: handoverPin }),
+        el("p", {
+          textContent: "Show your 6-digit recovery PIN at the pickup desk to collect your item."
+        })
+      ])
+    );
+  }
+  if (claim.pickupLocation || claim.pickupWindow) {
+    children.push(el("p", {
+      className: "pickup-details",
+      textContent: `Pickup: ${claim.pickupLocation || "Location not set"} · ${claim.pickupWindow || "Window not set"}`
+    }));
+  }
+  return el("section", { className: "card handover-summary" }, children);
+}
+
+export function staffSection(title, content = []) {
+  return el("section", { className: "staff-section" }, [
+    el("h2", { textContent: title }),
+    ...content
+  ]);
+}
+
+export function pendingHandoverCard(claim) {
+  const card = el("article", { className: "card staff-row" }, [
+    el("div", { className: "card-heading" }, [
+      el("h3", { textContent: `Handover for ${claim.foundItemId}` }),
+      stateBadge(claim.state)
+    ])
+  ]);
+  card.append(el("a", {
+    href: `#handover/${encodeURIComponent(claim.id)}`,
+    className: "button button--secondary"
+  }, ["Open PIN confirmation"]));
+  return card;
+}
+
+export function rankedMatchCard(match) {
+  return el("article", { className: "card staff-row" }, [
+    el("div", { className: "card-heading" }, [
+      el("h3", { textContent: `${match.lostItemId} ↔ ${match.foundItemId}` }),
+      confidenceBadge(match.tier, match.scores?.total)
+    ]),
+    el("p", { textContent: match.rationale || "Possible match awaiting review." })
+  ]);
+}
+
+export function lockedClaimCard(claim) {
+  return el("article", { className: "card staff-row" }, [
+    el("div", { className: "card-heading" }, [
+      el("h3", { textContent: `Locked claim for ${claim.foundItemId}` }),
+      stateBadge(claim.state)
+    ]),
+    el("p", { textContent: "A false-claim attempt was locked for owner safety." })
+  ]);
+}
+
+export function ledgerEntry(log) {
+  const date = log.createdAt ? new Date(log.createdAt) : null;
+  const timeText = date && Number.isFinite(date.getTime()) ? date.toLocaleString() : "Time unknown";
+  return el("li", { className: "ledger-entry" }, [
+    el("time", { textContent: timeText }),
+    el("div", { className: "ledger-entry__details" }, [
+      el("div", { className: "card-heading" }, [
+        el("strong", { textContent: log.agentName || "Agent" }),
+        el("span", { className: "ai-badge", textContent: `AI Used: ${log.usedGemini ? "Yes" : "No"}` })
+      ]),
+      el("p", { className: "ledger-action", textContent: log.action || "Activity" }),
+      el("p", { textContent: log.summary || "" })
+    ])
+  ]);
+}
+
+export function loadingMessage(message) {
+  return el("p", { className: "loading-message", role: "status", textContent: message });
+}
+
+export function emptyMessage(message) {
+  return el("p", { className: "empty-state", role: "status", textContent: message });
+}
+
+export function sectionError(message, retry) {
+  return errorPanel(message, retry);
+}

@@ -4,14 +4,18 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
   el,
+  claimActionMessage,
   parseHashRoute,
   relativeTime,
   tierLabel,
+  validatePickupText,
+  validatePin,
   validateDescription,
   validateEventTime,
   validateImageFile,
   validateNote,
-  validateTitle
+  validateTitle,
+  verificationResultVariant
 } from "../public/js/utils.js";
 
 const UTILS_PATH = fileURLToPath(new URL("../public/js/utils.js", import.meta.url));
@@ -59,6 +63,27 @@ test("formatters produce deterministic relative time and confidence labels", () 
   assert.equal(relativeTime("not a date", now), "Time unknown");
   assert.equal(tierLabel("High", 88), "✓ High confidence · 88%");
   assert.equal(tierLabel("Medium", 58), "! Medium confidence · 58%");
+});
+
+test("claim helpers validate PINs and pickup details and map API errors safely", () => {
+  assert.equal(validatePin("123456"), null);
+  assert.equal(validatePin("12345"), "Enter the 6-digit recovery PIN.");
+  assert.equal(validatePin("1234567"), "Enter the 6-digit recovery PIN.");
+  assert.equal(validatePin("12a456"), "Enter the 6-digit recovery PIN.");
+  assert.equal(validatePickupText("Hub"), null);
+  assert.equal(validatePickupText("x".repeat(80)), null);
+  assert.equal(validatePickupText("ab"), "Enter 3–80 characters.");
+  assert.equal(validatePickupText("x".repeat(81)), "Enter 3–80 characters.");
+  assert.equal(claimActionMessage(400), "PIN did not match. Ask the claimant to confirm their 6-digit code.");
+  assert.equal(claimActionMessage(423), "Too many incorrect PIN attempts. Ask staff to review.");
+  assert.equal(claimActionMessage(503), "Verification could not run right now. No attempt was used.");
+  assert.equal(claimActionMessage(429), "Too many requests. Wait a moment and try again.");
+});
+
+test("verification result variants use only state, passed, and attempts remaining", () => {
+  assert.equal(verificationResultVariant({ state: "Verified", passed: true, attemptsRemaining: 3 }), "verified");
+  assert.equal(verificationResultVariant({ state: "Verifying", passed: false, attemptsRemaining: 2 }), "retry");
+  assert.equal(verificationResultVariant({ state: "Rejected_Locked", passed: false, attemptsRemaining: 0 }), "locked");
 });
 
 test("el writes untrusted text only through textContent and source has no HTML setter", async () => {

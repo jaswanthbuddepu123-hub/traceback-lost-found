@@ -30,8 +30,9 @@ const SAFE_TAGS = new Set([
 const SAFE_PROPERTIES = new Set([
   "accept", "alt", "autocomplete", "checked", "className", "colSpan", "decoding",
   "disabled", "hidden", "htmlFor", "id", "loading", "max", "maxLength", "method",
-  "min", "multiple", "name", "noValidate", "open", "placeholder", "required",
-  "role", "rows", "selected", "step", "tabIndex", "textContent", "title", "type", "value"
+  "inputMode", "min", "minLength", "multiple", "name", "noValidate", "open", "pattern",
+  "placeholder", "required", "role", "rows", "selected", "step", "tabIndex", "textContent",
+  "title", "type", "value"
 ]);
 
 export function validateTitle(value) {
@@ -48,6 +49,31 @@ export function validateDescription(value) {
 
 export function validateNote(value) {
   return String(value ?? "").trim().length <= 300 ? null : "Private clue must be 300 characters or fewer.";
+}
+
+export function validatePin(value) {
+  return /^\d{6}$/.test(String(value ?? "")) ? null : "Enter the 6-digit recovery PIN.";
+}
+
+export function validatePickupText(value) {
+  const length = String(value ?? "").trim().length;
+  return length >= 3 && length <= 80 ? null : "Enter 3–80 characters.";
+}
+
+export function claimActionMessage(status) {
+  const messages = {
+    400: "PIN did not match. Ask the claimant to confirm their 6-digit code.",
+    423: "Too many incorrect PIN attempts. Ask staff to review.",
+    429: "Too many requests. Wait a moment and try again.",
+    503: "Verification could not run right now. No attempt was used."
+  };
+  return messages[status] || "This action could not be completed. Please try again.";
+}
+
+export function verificationResultVariant(result) {
+  if (result?.state === "Verified" && result?.passed === true) return "verified";
+  if (result?.state === "Rejected_Locked" || Number(result?.attemptsRemaining) <= 0) return "locked";
+  return "retry";
 }
 
 export function validateImageFile(file) {
