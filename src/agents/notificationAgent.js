@@ -31,22 +31,26 @@ function timestamp(now) {
   return Date.now();
 }
 
-export async function notify({ eventType, recipientUid, itemIds = [], claimId = null }, deps = {}, now) {
+export async function notify({ eventType, recipientUid, itemIds = [], claimId = null, details }, deps = {}, now) {
   const template = TEMPLATES[eventType];
   if (!template) throw new TypeError("Unsupported notification event.");
   if (typeof recipientUid !== "string" || !recipientUid) throw new TypeError("Notification recipient is required.");
   const repository = deps.repository || deps.firestore || deps;
   if (typeof repository.createNotification !== "function") throw new TypeError("Notification store is required.");
   const createdAt = timestamp(now);
+  const detailText = eventType === "HANDOVER_READY" && details
+    ? ` Pickup location: ${String(details.pickupLocation || "").replace(/\b\d{6}\b/g, "[redacted]").slice(0, 80)}. Pickup window: ${String(details.pickupWindow || "").replace(/\b\d{6}\b/g, "[redacted]").slice(0, 80)}.`
+    : "";
+  const message = `${template.message}${detailText}`;
   const document = {
     eventType,
     recipientUid,
     title: template.title,
-    message: template.message,
+    message,
     simulatedExternal: {
       channel: "email_sms_simulated",
-      emailText: `${template.title}. ${template.message}`,
-      smsText: `${template.title}. ${template.message}`
+      emailText: `${template.title}. ${message}`,
+      smsText: `${template.title}. ${message}`
     },
     relatedItemId: Array.isArray(itemIds) && itemIds.length ? itemIds[0] : null,
     relatedClaimId: claimId,

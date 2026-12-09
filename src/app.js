@@ -8,6 +8,8 @@ import { createAuthRouter } from "./routes/authRoutes.js";
 import { createItemRouter } from "./routes/itemRoutes.js";
 import { createMatchRouter } from "./routes/matchRoutes.js";
 import { createNotificationRouter } from "./routes/notificationRoutes.js";
+import { createClaimRouter } from "./routes/claimRoutes.js";
+import { createStaffRouter } from "./routes/staffRoutes.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "../public");
@@ -16,7 +18,19 @@ const PUBLIC_DIR = path.resolve(__dirname, "../public");
  * Builds and returns the configured Express application without starting a listener,
  * allowing tests to bind to ephemeral ports cleanly.
  */
-export function createApp({ checkFirestore, sessionSecret, enabledDemoLogin, repository, firestore, storage, gemini, ...rest } = {}) {
+export function createApp({
+  checkFirestore,
+  sessionSecret,
+  pinSecret,
+  enabledDemoLogin,
+  enabledDemoSeed,
+  repository,
+  firestore,
+  storage,
+  gemini,
+  seedService,
+  ...rest
+} = {}) {
   const app = express();
 
   // Trust Cloud Run load balancer proxy headers for client IP / HTTPS detection
@@ -43,14 +57,19 @@ export function createApp({ checkFirestore, sessionSecret, enabledDemoLogin, rep
   app.use(createAuthRouter({ sessionSecret, enabled: enabledDemoLogin }));
   const routeDependencies = {
     sessionSecret,
+    pinSecret,
+    enabledDemoSeed,
     repository: repository || firestore,
     storage,
     gemini,
+    seedService,
     ...rest
   };
   app.use(createItemRouter(routeDependencies));
   app.use(createMatchRouter(routeDependencies));
   app.use(createNotificationRouter(routeDependencies));
+  app.use(createClaimRouter(routeDependencies));
+  app.use(createStaffRouter(routeDependencies));
 
   app.use(express.static(PUBLIC_DIR));
 

@@ -1,3 +1,6 @@
+import { applyVerificationResult, canTransitionClaim, canTransitionItem } from "../../src/domain/stateMachine.js";
+import { MAX_PIN_ATTEMPTS } from "../../src/domain/pin.js";
+
 export class FakeRepository {
   constructor() {
     this.items = new Map();
@@ -27,12 +30,135 @@ export class FakeRepository {
   async getItemSecret(id) { return this.secrets.has(id) ? { ...this.secrets.get(id) } : null; }
   async addAgentLog(log) { this.logs.push({ ...log, id: `log-${this.logs.length + 1}` }); return this.logs.at(-1); }
   async findVerifiedClaimForItem(itemId, uid) {
-    return this.claims.find((claim) => claim.foundItemId === itemId && claim.claimantUid === uid && claim.state === "Verified") || null;
+    return this.claims.find((claim) => claim.foundItemId === itemId && claim.claimantUid === uid && ["Verified", "Handover_Scheduled", "Completed"].includes(claim.state)) || null;
   }
   async findLockedFoundIdsForReporter(uid) {
     return new Set(this.claims
       .filter((claim) => claim.claimantUid === uid && claim.state === "Rejected_Locked")
       .map((claim) => claim.foundItemId));
+  }
+  async listClaims() { return this.claims.map((claim) => ({ ...claim })); }
+  async getClaim(id) {
+    const claim = this.claims.find((entry) => entry.id === id);
+    return claim ? { ...claim } : null;
+  }
+  async findActiveClaim(claimantUid, foundItemId) {
+    const claim = this.claims.find((claim) =>
+      claim.claimantUid === claimantUid && claim.foundItemId === foundItemId &&
+      ["Pending_Questions", "Verifying", "Verified", "Handover_Scheduled"].includes(claim.state)
+    ) || null;
+    return claim ? { ...claim } : null;
+  }
+  async createClaimIfNoActive(claim) {
+    const active = this.claims.find((entry) =>
+      entry.claimantUid === claim.claimantUid && entry.foundItemId === claim.foundItemId &&
+      ["Pending_Questions", "Verifying", "Verified", "Handover_Scheduled"].includes(entry.state)
+    );
+    if (active) return { claim: active, created: false };
+    const saved = { ...claim };
+    this.claims.push(saved);
+    return { claim: saved, created: true };
+  }
+  async saveClaim(claim) {
+    const index = this.claims.findIndex((entry) => entry.id === claim.id);
+    if (index < 0) this.claims.push({ ...claim });
+    else this.claims[index] = { ...claim };
+    return { ...claim };
+  }
+  async updateClaim(id, changes) {
+    const index = this.claims.findIndex((claim) => claim.id === id);
+    if (index < 0) return null;
+    this.claims[index] = { ...this.claims[index], ...changes };
+    return { ...this.claims[index] };
+  }
+  async recordClaimAttempt(id, { passed, verdicts, internalReasons, now = Date.now() }) {
+    const claim = this.claims.find((entry) => entry.id === id);
+    if (!claim) return null;
+    if (claim.state !== "Verifying") {
+      const error = new Error("Claim is no longer available for verification.");
+      error.statusCode = claim.state === "Rejected_Locked" ? 423 : 409;
+      throw error;
+    }
+    const result = applyVerificationResult(claim, passed);
+    if (!canTransitionClaim(claim.state, result.state)) {
+      const error = new Error("Invalid claim transition.");
+      error.statusCode = 409;
+      throw error;
+    }
+    const updated = {
+      ...claim,
+      ...result,
+      attemptHistory: [
+        ...(claim.attemptHistory || []),
+        { attemptNo: result.attemptsUsed, verdicts, internalReasons, passed, ts: now }
+      ],
+      updatedAt: now
+    };
+    this.claims[this.claims.findIndex((entry) => entry.id === id)] = updated;
+    return { ...updated };
+  }
+  async recordPinFailure(id, now = Date.now()) {
+    const claim = this.claims.find((entry) => entry.id === id);
+    if (!claim) return null;
+    const pinAttempts = claim.pinAttempts || 0;
+    if (pinAttempts >= MAX_PIN_ATTEMPTS) {
+      const error = new Error("Too many wrong PIN entries. Ask staff to review.");
+      error.statusCode = 423;
+      throw error;
+    }
+    const updated = { ...claim, pinAttempts: pinAttempts + 1, updatedAt: now };
+    this.claims[this.claims.findIndex((entry) => entry.id === id)] = updated;
+    return { ...updated };
+  }
+  async completeHandover(id, now = Date.now()) {
+    const claim = this.claims.find((entry) => entry.id === id);
+    if (!claim) return null;
+    if ((claim.pinAttempts || 0) >= MAX_PIN_ATTEMPTS) {
+      const error = new Error("Too many wrong PIN entries. Ask staff to review.");
+      error.statusCode = 423;
+      throw error;
+    }
+    let nextState = claim.state;
+    if (nextState === "Verified" && canTransitionClaim(nextState, "Handover_Scheduled")) {
+      nextState = "Handover_Scheduled";
+    }
+    if (nextState !== "Handover_Scheduled" || !canTransitionClaim(nextState, "Completed")) {
+      const error = new Error("Claim cannot be completed.");
+      error.statusCode = 409;
+      throw error;
+    }
+    const itemIds = [...new Set([claim.lostItemId, claim.foundItemId].filter(Boolean))];
+    const items = itemIds.map((itemId) => this.items.get(itemId));
+    if (items.some((item) => !item || (item.state !== "Handed_Over" && !canTransitionItem(item.state, "Handed_Over")))) {
+      const error = new Error("An item cannot be marked as handed over.");
+      error.statusCode = 409;
+      throw error;
+    }
+    const updatedClaim = { ...claim, state: "Completed", completedAt: now, updatedAt: now };
+    this.claims[this.claims.findIndex((entry) => entry.id === id)] = updatedClaim;
+    const updatedItems = itemIds.map((itemId) => {
+      const item = { ...this.items.get(itemId), state: "Handed_Over", updatedAt: now };
+      this.items.set(itemId, item);
+      return item;
+    });
+    return { claim: { ...updatedClaim }, items: updatedItems };
+  }
+  async deleteSeedData() {
+    const seedIds = new Set([...this.items.values()].filter((item) => item.isSeed).map((item) => item.id));
+    for (const id of seedIds) this.items.delete(id);
+    for (const [id, secret] of this.secrets) if (secret.isSeed || seedIds.has(secret.itemId)) this.secrets.delete(id);
+    const seedClaimIds = new Set(this.claims.filter((claim) => claim.isSeed).map((claim) => claim.id));
+    this.claims = this.claims.filter((claim) => !claim.isSeed);
+    for (const [id, match] of this.matches) {
+      if (match.isSeed || seedIds.has(match.lostItemId) || seedIds.has(match.foundItemId)) this.matches.delete(id);
+    }
+    for (const [id, notice] of this.notifications) {
+      if (notice.isSeed || seedIds.has(notice.relatedItemId) || seedClaimIds.has(notice.relatedClaimId)) this.notifications.delete(id);
+    }
+    this.logs = this.logs.filter((log) => !log.isSeed && !seedIds.has(log.itemId) && !seedClaimIds.has(log.claimId));
+  }
+  async listAgentLogs(limit = 50) {
+    return this.logs.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, limit);
   }
   async listMatches() { return [...this.matches.values()].map((match) => ({ ...match })); }
   async getMatch(id) { return this.matches.has(id) ? { ...this.matches.get(id) } : null; }

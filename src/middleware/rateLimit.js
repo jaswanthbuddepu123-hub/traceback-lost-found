@@ -24,5 +24,15 @@ export function createMatchRateLimit() {
   });
 }
 
+export function createClaimActionRateLimit() {
+  return rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => req.user?.uid || ipKeyGenerator(req.ip)
+  });
+}
+
 export const loginRateLimit = createLoginRateLimit();
 export const itemRateLimit = createItemRateLimit();

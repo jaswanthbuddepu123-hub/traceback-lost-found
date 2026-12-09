@@ -5,6 +5,7 @@ import { getFirestore, getStorage, getBucket } from "./config/gcp.js";
 import { createFirestoreService } from "./services/firestoreService.js";
 import { createStorageService } from "./services/storageService.js";
 import { createGeminiService } from "./services/geminiService.js";
+import { createSeedService } from "./services/seedService.js";
 
 let geminiClient = null;
 if (env.GEMINI_API_KEY) {
@@ -24,13 +25,17 @@ const gemini = createGeminiService({
   apiKey: env.GEMINI_API_KEY,
   model: env.GEMINI_MODEL
 });
+const seedService = createSeedService({ repository: firestore });
 
 const app = createApp({
   repository: firestore,
   storage,
   gemini,
+  seedService,
   sessionSecret: env.SESSION_SECRET,
+  pinSecret: env.PIN_SECRET,
   enabledDemoLogin: env.ENABLE_DEMO_LOGIN,
+  enabledDemoSeed: env.ENABLE_DEMO_SEED,
   checkFirestore: async () => {
     try {
       await getFirestore().listCollections();

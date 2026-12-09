@@ -1,11 +1,13 @@
 # TraceBack — The Lost & Found Detective
 
-## Phase 5.3 Status
+## Phase 5.4 Status
 
-Phase 5.3 provides demo role sessions, image validation and private uploads,
-Firestore and Gemini service adapters, intake triage, and safe item APIs.
-Gemini remains optional and intake falls back to deterministic metadata if it
-is unavailable. Matching is explicitly deferred to Phase 5.4.
+Phase 5.4 adds matching, ownership verification, PIN-based handover, staff
+triage, and an idempotent demo seed. Demo seeding is controlled by
+`ENABLE_DEMO_SEED`; set it to `false` outside a demo environment.
+
+Claim verification and PIN confirmation are rate limited. PINs are derived
+from `PIN_SECRET` when shown to the verified claimant and are never stored.
 
 AI-powered Lost & Found platform that matches lost and found reports across photos, descriptions, timestamps, and campus zones, verifies ownership using hidden-detail questions, and completes PIN-confirmed recovery.
 
@@ -79,7 +81,7 @@ Replace `<PROJECT_ID>`, `<REGION>`, and `<BUCKET_NAME>` with your values:
      --region <REGION> \
      --allow-unauthenticated \
      --set-secrets="GEMINI_API_KEY=GEMINI_API_KEY:latest,SESSION_SECRET=SESSION_SECRET:latest,PIN_SECRET=PIN_SECRET:latest" \
-     --set-env-vars="NODE_ENV=production,GOOGLE_CLOUD_PROJECT=<PROJECT_ID>,GCS_BUCKET=<BUCKET_NAME>,ENABLE_DEMO_LOGIN=true,ENABLE_DEMO_SEED=true"
+     --set-env-vars="NODE_ENV=production,GOOGLE_CLOUD_PROJECT=<PROJECT_ID>,GCS_BUCKET=<BUCKET_NAME>,ENABLE_DEMO_LOGIN=true,ENABLE_DEMO_SEED=false"
    ```
 
 7. **Verify live deployment:**

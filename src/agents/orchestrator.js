@@ -1,5 +1,7 @@
 import * as intakeAgent from "./intakeAgent.js";
 import * as matchingAgent from "./matchingAgent.js";
+import * as verificationAgent from "./verificationAgent.js";
+import * as handoverAgent from "./handoverAgent.js";
 
 export async function handleNewReport(payload, file, user, deps) {
   // Accept a combined-object form as well as positional arguments.
@@ -40,4 +42,24 @@ export async function handleNewReport(payload, file, user, deps) {
     matches = [];
   }
   return { item, matches };
+}
+
+export function handleStartClaim(input, deps, now) {
+  const runner = deps?.verificationAgent?.startClaim || verificationAgent.startClaim;
+  return runner(input, deps, now);
+}
+
+export function handleSubmitVerification(input, deps, now) {
+  const runner = deps?.verificationAgent?.submitAnswers || verificationAgent.submitAnswers;
+  return runner(input, deps, now);
+}
+
+export function handleHandoverSchedule(input, deps, now) {
+  const runner = deps?.handoverAgent?.schedule || handoverAgent.schedule;
+  return runner(input, deps, now);
+}
+
+export function handleHandoverConfirm(input, deps, now) {
+  const runner = deps?.handoverAgent?.confirm || handoverAgent.confirm;
+  return runner(input, deps, now);
 }
