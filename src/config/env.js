@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { logger } from "../services/logger.js";
 
 const DEV_DEFAULT_SESSION_SECRET = "dev-only-session-secret-change-in-production";
 const DEV_DEFAULT_PIN_SECRET = "dev-only-pin-secret-change-in-production";
@@ -48,7 +49,7 @@ export function loadEnv(source = process.env) {
         "Startup aborted: SESSION_SECRET must be set when NODE_ENV=production."
       );
     }
-    console.warn("[env] Warning: SESSION_SECRET not set; using development default.");
+    logger.warn("Development-only session secret default in use.", { setting: "SESSION_SECRET" });
     config.SESSION_SECRET = DEV_DEFAULT_SESSION_SECRET;
   }
 
@@ -58,7 +59,7 @@ export function loadEnv(source = process.env) {
         "Startup aborted: PIN_SECRET must be set when NODE_ENV=production."
       );
     }
-    console.warn("[env] Warning: PIN_SECRET not set; using development default.");
+    logger.warn("Development-only PIN secret default in use.", { setting: "PIN_SECRET" });
     config.PIN_SECRET = DEV_DEFAULT_PIN_SECRET;
   }
 

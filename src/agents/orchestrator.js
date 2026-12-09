@@ -2,6 +2,7 @@ import * as intakeAgent from "./intakeAgent.js";
 import * as matchingAgent from "./matchingAgent.js";
 import * as verificationAgent from "./verificationAgent.js";
 import * as handoverAgent from "./handoverAgent.js";
+import { logger } from "../services/logger.js";
 
 export async function handleNewReport(payload, file, user, deps) {
   // Accept a combined-object form as well as positional arguments.
@@ -37,7 +38,7 @@ export async function handleNewReport(payload, file, user, deps) {
         summary: "Matching could not be completed for this report."
       });
     } catch {
-      console.error("[matching] failed; MATCH_FAILED could not be persisted.");
+      logger.error("MATCH_FAILED agent log could not be persisted");
     }
     matches = [];
   }

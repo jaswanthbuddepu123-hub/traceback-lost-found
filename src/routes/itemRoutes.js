@@ -6,6 +6,8 @@ import { itemUpload, validateImageMagic } from "../middleware/upload.js";
 import { toMatchDTO, toPublicItemDTO } from "../domain/privacy.js";
 import { canTransitionItem } from "../domain/stateMachine.js";
 import { handleNewReport } from "../agents/orchestrator.js";
+import { identifierSchema } from "../validators/common.js";
+import { validateEmptyRequest } from "../middleware/validateEmptyRequest.js";
 
 function uploadHandler(req, res, next) {
   itemUpload(req, res, (error) => {
@@ -24,7 +26,7 @@ export function createItemRouter(deps = {}) {
   const itemLimit = deps.itemRateLimit || createItemRateLimit();
   const repository = deps.repository || deps.firestore;
 
-  router.post("/api/items", auth, itemLimit, uploadHandler, validateImageMagic, async (req, res, next) => {
+  router.post("/api/items", auth, itemLimit, validateEmptyRequest({ query: true }), uploadHandler, validateImageMagic, async (req, res, next) => {
     try {
       const body = {
         ...req.body,
@@ -41,7 +43,7 @@ export function createItemRouter(deps = {}) {
     }
   });
 
-  router.get("/api/items", auth, async (req, res, next) => {
+  router.get("/api/items", auth, validateEmptyRequest({ body: true }), async (req, res, next) => {
     try {
       const parsed = itemQuerySchema.safeParse(req.query);
       if (!parsed.success) return res.status(400).json({ ok: false, error: { code: "INVALID_QUERY", message: "Invalid item query." } });
@@ -49,23 +51,40 @@ export function createItemRouter(deps = {}) {
         ...parsed.data,
         reporterUid: parsed.data.mineOnly ? req.user.uid : undefined
       };
-      const items = await repository.listItems(filters);
-      const dtoItems = await Promise.all(items.map(async (item) => {
-        let verified = false;
-        if (repository.findVerifiedClaimForItem) {
-          verified = Boolean(await repository.findVerifiedClaimForItem(item.id, req.user.uid));
+      const page = parsed.data.mineOnly
+        ? { items: await repository.listItems(filters), nextCursor: null }
+        : await repository.listItemsPage(filters);
+      if (page.invalidCursor) {
+        return res.status(400).json({ ok: false, error: { code: "INVALID_CURSOR", message: "Invalid item cursor." } });
+      }
+      const verifiedFoundIds = new Set();
+      if (!parsed.data.mineOnly && typeof repository.listClaims === "function") {
+        const claims = await repository.listClaims();
+        for (const claim of claims) {
+          if (claim.claimantUid === req.user.uid &&
+              ["Verified", "Handover_Scheduled", "Completed"].includes(claim.state)) {
+            verifiedFoundIds.add(claim.foundItemId);
+          }
         }
-        return toPublicItemDTO(item, req.user, { isVerifiedClaimant: verified });
-      }));
-      return res.status(200).json({ items: dtoItems });
+      }
+      const summary = !parsed.data.mineOnly ? await repository.getFeedSummary() : undefined;
+      const dtoItems = page.items.map((item) =>
+        toPublicItemDTO(item, req.user, { isVerifiedClaimant: verifiedFoundIds.has(item.id) })
+      );
+      return res.status(200).json({
+        items: dtoItems,
+        ...(parsed.data.mineOnly ? {} : { nextCursor: page.nextCursor, summary })
+      });
     } catch (error) {
       return next(error);
     }
   });
 
-  router.get("/api/items/:id", auth, async (req, res, next) => {
+  router.get("/api/items/:id", auth, validateEmptyRequest({ query: true, body: true }), async (req, res, next) => {
     try {
-      const item = await repository.getItem(req.params.id);
+      const parsedId = identifierSchema.safeParse(req.params.id);
+      if (!parsedId.success) return res.status(400).json({ ok: false, error: { code: "INVALID_ID", message: "Invalid item ID." } });
+      const item = await repository.getItem(parsedId.data);
       if (!item) return res.status(404).json({ ok: false, error: { code: "NOT_FOUND", message: "Item not found." } });
       const verified = item.polarity === "FOUND" && repository.findVerifiedClaimForItem
         ? Boolean(await repository.findVerifiedClaimForItem(item.id, req.user.uid))
@@ -76,9 +95,11 @@ export function createItemRouter(deps = {}) {
     }
   });
 
-  router.get("/api/items/:id/image", auth, async (req, res, next) => {
+  router.get("/api/items/:id/image", auth, validateEmptyRequest({ query: true, body: true }), async (req, res, next) => {
     try {
-      const item = await repository.getItem(req.params.id);
+      const parsedId = identifierSchema.safeParse(req.params.id);
+      if (!parsedId.success) return res.status(400).json({ ok: false, error: { code: "INVALID_ID", message: "Invalid item ID." } });
+      const item = await repository.getItem(parsedId.data);
       if (!item) return res.status(404).json({ ok: false, error: { code: "NOT_FOUND", message: "Item not found." } });
       if (!item.imageObjectPath) return res.status(404).json({ ok: false, error: { code: "NOT_FOUND", message: "Image not found." } });
       const isOwner = item.reporterUid === req.user.uid;
@@ -99,9 +120,11 @@ export function createItemRouter(deps = {}) {
     }
   });
 
-  router.patch("/api/items/:id/close", auth, async (req, res, next) => {
+  router.patch("/api/items/:id/close", auth, validateEmptyRequest({ query: true, body: true }), async (req, res, next) => {
     try {
-      const item = await repository.getItem(req.params.id);
+      const parsedId = identifierSchema.safeParse(req.params.id);
+      if (!parsedId.success) return res.status(400).json({ ok: false, error: { code: "INVALID_ID", message: "Invalid item ID." } });
+      const item = await repository.getItem(parsedId.data);
       if (!item) return res.status(404).json({ ok: false, error: { code: "NOT_FOUND", message: "Item not found." } });
       if (item.reporterUid !== req.user.uid && req.user.role !== "staff") {
         return res.status(403).json({ ok: false, error: { code: "FORBIDDEN", message: "You do not have permission." } });

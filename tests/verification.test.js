@@ -29,7 +29,7 @@ async function setupClaim(gemini = {}) {
   };
 }
 
-test("claim questions are frozen when a claimant retries the start request", async () => {
+test("claim questions stay frozen across start retries and all three attempts", async () => {
   let generated = 0;
   const context = await setupClaim({
     async generateQuestions() {
@@ -46,6 +46,26 @@ test("claim questions are frozen when a claimant retries the start request", asy
   assert.equal(first.created, true);
   assert.equal(retry.created, false);
   assert.equal(retry.claim.id, first.claim.id);
+  const frozenQuestions = structuredClone(first.claim.questions);
+  assert.deepEqual(retry.claim.questions, frozenQuestions);
+
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const result = await submitAnswers({
+      user: context.user,
+      claimId: first.claim.id,
+      answers: ["blue notebook cover", "blue notebook cover", "blue notebook cover"]
+    }, context.deps, 20 + attempt);
+    assert.equal(result.attemptsRemaining, 3 - attempt);
+
+    const saved = await context.repository.getClaim(first.claim.id);
+    assert.deepEqual(saved.questions, frozenQuestions);
+    if (attempt < 3) {
+      const followup = await startClaim(context, context.deps, 30 + attempt);
+      assert.equal(followup.created, false);
+      assert.deepEqual(followup.claim.questions, frozenQuestions);
+    }
+  }
+
   assert.equal(generated, 1);
 });
 

@@ -97,3 +97,48 @@ test("oversize upload returns 413 and demo login is 404 when disabled", async ()
     await new Promise((resolve) => context.server.close(resolve));
   }
 });
+
+test("feed API returns limited cursor pages and full inventory totals", async () => {
+  const repository = new FakeRepository();
+  for (let index = 0; index < 23; index += 1) {
+    await repository.createItem({
+      id: `L-${String(index).padStart(2, "0")}`,
+      polarity: index % 2 === 0 ? "LOST" : "FOUND",
+      title: `Demo item ${index}`,
+      category: "Other",
+      publicSummary: "A public summary for the demo item.",
+      state: index === 0 ? "Candidate_Matched" : index === 1 ? "Claim_Verified" : index === 2 ? "Handed_Over" : "Triaged",
+      reporterUid: "another-user",
+      createdAt: 1000 + index,
+      eventTimestamp: 1000,
+      hasImage: false
+    });
+  }
+  const context = await startApp({ repository });
+  try {
+    const aarav = await login(context.baseUrl, "aarav");
+    const headers = { cookie: aarav.cookie };
+    const firstResponse = await fetch(`${context.baseUrl}/api/items?limit=7`, { headers });
+    assert.equal(firstResponse.status, 200);
+    const first = await firstResponse.json();
+    assert.equal(first.items.length, 7);
+    assert.equal(first.summary.lost, 12);
+    assert.equal(first.summary.found, 11);
+    assert.equal(first.summary.matched, 2);
+    assert.equal(first.summary.returned, 1);
+    assert.ok(first.nextCursor);
+
+    const secondResponse = await fetch(
+      `${context.baseUrl}/api/items?limit=7&cursor=${encodeURIComponent(first.nextCursor)}`,
+      { headers }
+    );
+    const second = await secondResponse.json();
+    assert.equal(second.items.length, 7);
+    assert.equal(first.items.some((item) => item.id === second.items[0].id), false);
+
+    const invalidCursor = await fetch(`${context.baseUrl}/api/items?cursor=unknown-item`, { headers });
+    assert.equal(invalidCursor.status, 400);
+  } finally {
+    await new Promise((resolve) => context.server.close(resolve));
+  }
+});

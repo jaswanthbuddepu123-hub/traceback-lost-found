@@ -1,3 +1,5 @@
+import { logger } from "../services/logger.js";
+
 /**
  * Centralized Express error handler that maps errors to clean JSON responses
  * without ever leaking stack traces or internal implementation details.
@@ -12,7 +14,7 @@ export function errorHandler(err, _req, res, _next) {
   const resolvedStatus = err?.type === "entity.too.large" ? 413 : statusCode;
 
   if (resolvedStatus >= 500) {
-    console.error("[error]", err?.message || "Unhandled server error");
+    logger.error("Unhandled API request error", err);
   }
 
   const publicMessage =

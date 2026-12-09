@@ -23,12 +23,30 @@ test("static app shell is semantic, external-only, safe, and lightweight", async
   const files = await filesUnder(PUBLIC_DIR);
   const indexPath = path.join(PUBLIC_DIR, "index.html");
   const html = await readFile(indexPath, "utf8");
+  const css = await readFile(path.join(PUBLIC_DIR, "styles.css"), "utf8");
+  const mainSource = await readFile(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
+  const viewsSource = await readFile(path.join(PUBLIC_DIR, "js", "views.js"), "utf8");
   assert.match(html, /<html\b[^>]*\blang="en"/i);
   assert.match(html, /<a\b[^>]*class="skip-link"[^>]*href="#main-content"/i);
   assert.match(html, /<header\b/i);
   assert.match(html, /<nav\b[^>]*aria-label="Primary"/i);
   assert.match(html, /<footer\b/i);
   assert.equal((html.match(/<main\b[^>]*id="main-content"/gi) || []).length, 1);
+  assert.match(html, /id="global-status"[^>]*role="status"[^>]*aria-live="polite"/i);
+  assert.match(mainSource, /"aria-current": "page"/);
+  assert.match(mainSource, /location\.hash === "#main-content"/);
+  assert.match(css, /:focus-visible/);
+  assert.match(css, /#item-photo:focus-visible \+ \.upload-box/);
+  assert.match(css, /@media \(prefers-reduced-motion:reduce\)/);
+  assert.match(css, /\.site-header\{position:sticky/);
+  assert.match(viewsSource, /id:\s*"item-photo"[\s\S]*?name:\s*"image"[\s\S]*?accept:\s*"image\/jpeg,image\/png,image\/webp"/);
+  assert.match(viewsSource, /el\("label",\s*\{\s*htmlFor:\s*"item-photo",\s*className:\s*"upload-box"/);
+  assert.match(viewsSource, /upload:\s*\[/);
+  assert.match(viewsSource, /textContent:\s*"Remove photo"/);
+  assert.match(mainSource, /body\.append\(imageInput\.name,\s*file\)/);
+  assert.match(mainSource, /URL\.createObjectURL\(file\)/);
+  assert.match(mainSource, /URL\.revokeObjectURL\(previewUrl\)/);
+  assert.match(mainSource, /event\.key !== "Enter" && event\.key !== " "/);
   assert.doesNotMatch(html, /<style\b/i);
   assert.doesNotMatch(html, /\sstyle\s*=/i);
   assert.doesNotMatch(html, /\son[a-z]+\s*=/i);
@@ -67,12 +85,17 @@ test("Express serves the shell, JavaScript, and CSS with same-origin CSP", async
   try {
     const home = await fetch(`${baseUrl}/`);
     assert.equal(home.status, 200);
-    assert.match(home.headers.get("content-security-policy") || "", /script-src 'self'/);
-    assert.match(home.headers.get("content-security-policy") || "", /style-src 'self'/);
+    const policy = home.headers.get("content-security-policy") || "";
+    assert.match(policy, /script-src 'self'/);
+    assert.match(policy, /style-src 'self'/);
+    assert.match(policy, /img-src 'self' data: blob:/);
+    assert.match(policy, /base-uri 'self'/);
+    assert.match(policy, /form-action 'self'/);
 
     const javascript = await fetch(`${baseUrl}/js/main.js`);
     assert.equal(javascript.status, 200);
     assert.match(javascript.headers.get("content-type") || "", /javascript/i);
+    assert.match(await javascript.text(), /renderFeed/);
 
     const stylesheet = await fetch(`${baseUrl}/styles.css`);
     assert.equal(stylesheet.status, 200);

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ZONES } from "../config/zones.js";
+import { identifierSchema } from "./common.js";
 
 export const CATEGORIES = Object.freeze(["Electronics", "Wallet/ID", "Keys", "Bags", "Bottle/Gear", "Documents", "Other"]);
 export const POLARITIES = Object.freeze(["LOST", "FOUND"]);
@@ -35,5 +36,7 @@ export const itemQuerySchema = z.object({
   polarity: z.enum(["LOST", "FOUND"]).optional(),
   category: z.enum(CATEGORIES).optional(),
   state: z.enum(ITEM_STATES).optional(),
-  mineOnly: z.enum(["true", "false"]).optional().transform((value) => value === "true")
+  mineOnly: z.enum(["true", "false"]).optional().transform((value) => value === "true"),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  cursor: identifierSchema.optional()
 }).strict();

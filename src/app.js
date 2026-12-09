@@ -4,6 +4,7 @@ import express from "express";
 import helmet from "helmet";
 import { createHealthRouter } from "./routes/healthRoutes.js";
 import { errorHandler } from "./middleware/errorHandler.js";
+import { gzipResponses } from "./middleware/gzipResponses.js";
 import { createAuthRouter } from "./routes/authRoutes.js";
 import { createItemRouter } from "./routes/itemRoutes.js";
 import { createMatchRouter } from "./routes/matchRoutes.js";
@@ -43,15 +44,18 @@ export function createApp({
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'"],
         styleSrc: ["'self'"],
-        imgSrc: ["'self'", "data:"],
+        imgSrc: ["'self'", "data:", "blob:"],
         connectSrc: ["'self'"],
         fontSrc: ["'self'"],
         objectSrc: ["'none'"],
-        frameAncestors: ["'none'"]
+        frameAncestors: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"]
       }
     }
   }));
   app.use(express.json({ limit: "100kb" }));
+  app.use(gzipResponses);
 
   app.use(createHealthRouter({ checkFirestore }));
   app.use(createAuthRouter({ sessionSecret, enabled: enabledDemoLogin }));

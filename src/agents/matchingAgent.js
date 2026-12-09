@@ -48,6 +48,14 @@ export async function findMatchesForItem(newItem, deps = {}, now = Date.now()) {
   const alreadyEvaluatedKeys = new Set(existingMatches.map((match) => match.id));
   const candidates = [];
   let skipped = 0;
+  const imageReadCache = new Map();
+  const getCachedImage = (item) => {
+    if (!item?.hasImage || !item.imageObjectPath || typeof deps.storage?.readImageBuffer !== "function") {
+      return Promise.resolve(null);
+    }
+    if (!imageReadCache.has(item.id)) imageReadCache.set(item.id, loadImage(item, deps.storage));
+    return imageReadCache.get(item.id);
+  };
 
   if (newItem.polarity === "LOST") {
     const lockedFoundIds = await repository.findLockedFoundIdsForReporter?.(newItem.reporterUid) || new Set();
@@ -96,8 +104,8 @@ export async function findMatchesForItem(newItem, deps = {}, now = Date.now()) {
     let foundImageBuffer = null;
     if (lost.hasImage && found.hasImage) {
       [lostImageBuffer, foundImageBuffer] = await Promise.all([
-        loadImage(lost, deps.storage),
-        loadImage(found, deps.storage)
+        getCachedImage(lost),
+        getCachedImage(found)
       ]);
     }
     let comparison = null;

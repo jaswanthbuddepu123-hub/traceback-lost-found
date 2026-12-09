@@ -30,3 +30,4 @@ export function validateImageMagic(req, res, next) {
   req.file.contentType = detected;
   next();
 }
+    

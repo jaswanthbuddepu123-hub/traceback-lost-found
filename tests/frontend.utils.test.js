@@ -91,6 +91,7 @@ test("el writes untrusted text only through textContent and source has no HTML s
   assert.doesNotMatch(source, /\binnerHTML\s*=/i);
 
   const previousDocument = globalThis.document;
+  const previousLocation = globalThis.location;
   let assignedText = "";
   const attributes = [];
   const fakeNode = {
@@ -100,6 +101,7 @@ test("el writes untrusted text only through textContent and source has no HTML s
     set textContent(value) { assignedText = value; }
   };
   globalThis.document = { createElement: () => fakeNode };
+  globalThis.location = { origin: "https://traceback.example" };
   try {
     const payload = "<img src=x onerror=alert(1)>";
     el("p", { textContent: payload });
@@ -107,8 +109,15 @@ test("el writes untrusted text only through textContent and source has no HTML s
     el("a", { href: "javascript:alert(1)" });
     el("img", { src: "https://example.invalid/photo.png" });
     el("img", { src: "/api/items/F-01/image" });
-    assert.deepEqual(attributes, [["src", "/api/items/F-01/image"]]);
+    el("img", { src: "blob:https://traceback.example/preview-id" });
+    el("img", { src: "blob:https://example.invalid/preview-id" });
+    assert.deepEqual(attributes, [
+      ["src", "/api/items/F-01/image"],
+      ["src", "blob:https://traceback.example/preview-id"]
+    ]);
   } finally {
     globalThis.document = previousDocument;
+    if (previousLocation === undefined) delete globalThis.location;
+    else globalThis.location = previousLocation;
   }
 });

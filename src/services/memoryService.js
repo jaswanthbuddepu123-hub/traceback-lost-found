@@ -37,6 +37,30 @@ export function createMemoryServices() {
       }
       return copy(rows.sort((left, right) => (right.createdAt || 0) - (left.createdAt || 0)));
     },
+    async listItemsPage(filters = {}) {
+      let rows = await this.listItems(filters);
+      if (filters.cursor) {
+        const index = rows.findIndex((item) => item.id === filters.cursor);
+        if (index < 0) return { items: [], nextCursor: null, invalidCursor: true };
+        rows = rows.slice(index + 1);
+      }
+      const limit = filters.limit ?? 20;
+      const page = rows.slice(0, limit);
+      return {
+        items: copy(page),
+        nextCursor: rows.length > limit ? page.at(-1)?.id || null : null,
+        invalidCursor: false
+      };
+    },
+    async getFeedSummary() {
+      const all = [...items.values()];
+      return {
+        lost: all.filter((item) => item.polarity === "LOST").length,
+        found: all.filter((item) => item.polarity === "FOUND").length,
+        matched: all.filter((item) => ["Candidate_Matched", "Claim_Verified"].includes(item.state)).length,
+        returned: all.filter((item) => item.state === "Handed_Over").length
+      };
+    },
     async updateItemState(id, state) {
       const current = items.get(id);
       if (!current) return null;

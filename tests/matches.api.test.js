@@ -104,3 +104,40 @@ test("match and notification APIs enforce ownership and safe DTO output", async 
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("match route reuses item reads within the same request", async () => {
+  const context = await startApi();
+  const { server, repository, baseUrl, tokenCookie } = context;
+  try {
+    const lost = await repository.getItem("L-42");
+    const secondLost = { ...lost, id: "L-43", createdAt: lost.createdAt + 1 };
+    repository.items.set(secondLost.id, secondLost);
+    await repository.saveMatch({
+      id: "L-43__F-42",
+      lostItemId: secondLost.id,
+      foundItemId: "F-42",
+      lostReporterUid: secondLost.reporterUid,
+      foundReporterUid: "user-meera",
+      scores: { image: null, description: 0.7, time: 0.9, location: 0.8, total: 70 },
+      tier: "Medium",
+      rationale: "Similar public details.",
+      status: "Pending",
+      evaluatedAt: Date.now()
+    });
+
+    const reads = new Map();
+    const originalGetItem = repository.getItem.bind(repository);
+    repository.getItem = async (itemId) => {
+      reads.set(itemId, (reads.get(itemId) || 0) + 1);
+      return originalGetItem(itemId);
+    };
+    const response = await fetch(`${baseUrl}/api/matches`, {
+      headers: { cookie: tokenCookie("user-aarav") }
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).matches.length, 2);
+    assert.equal(reads.get("F-42"), 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

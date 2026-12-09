@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireAuth } from "../middleware/auth.js";
+import { validateEmptyRequest } from "../middleware/validateEmptyRequest.js";
 
 const notificationIdSchema = z.string().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/);
 
@@ -27,7 +28,7 @@ export function createNotificationRouter(deps = {}) {
   const repository = deps.repository || deps.firestore;
   const auth = requireAuth(deps.sessionSecret ? { sessionSecret: deps.sessionSecret } : {});
 
-  router.get("/api/notifications", auth, async (req, res, next) => {
+  router.get("/api/notifications", auth, validateEmptyRequest({ query: true, body: true }), async (req, res, next) => {
     try {
       const all = await repository.listNotifications();
       const notifications = all.filter((notification) =>
@@ -40,7 +41,7 @@ export function createNotificationRouter(deps = {}) {
     }
   });
 
-  router.patch("/api/notifications/:id/read", auth, async (req, res, next) => {
+  router.patch("/api/notifications/:id/read", auth, validateEmptyRequest({ query: true, body: true }), async (req, res, next) => {
     try {
       const parsedId = notificationIdSchema.safeParse(req.params.id);
       if (!parsedId.success) return res.status(400).json({ ok: false, error: { code: "INVALID_ID", message: "Invalid notification ID." } });

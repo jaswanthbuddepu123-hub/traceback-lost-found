@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { env } from "../config/env.js";
 import { getFirestore } from "../config/gcp.js";
+import { validateEmptyRequest } from "../middleware/validateEmptyRequest.js";
 
 const FIRESTORE_CHECK_TIMEOUT_MS = 2000;
 
@@ -35,7 +36,7 @@ async function checkFirestoreReady() {
 export function createHealthRouter({ checkFirestore = checkFirestoreReady } = {}) {
   const router = Router();
 
-  router.get("/api/health", async (_req, res) => {
+  router.get("/api/health", validateEmptyRequest({ query: true, body: true }), async (_req, res) => {
     const geminiReady = Boolean(env.GEMINI_API_KEY && env.GEMINI_API_KEY.length > 0);
     const firestoreReady = await checkFirestore().catch(() => false);
 

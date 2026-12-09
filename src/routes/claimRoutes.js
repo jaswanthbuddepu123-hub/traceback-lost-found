@@ -16,6 +16,7 @@ import {
   handleSubmitVerification
 } from "../agents/orchestrator.js";
 import { getClaimantPin } from "../agents/handoverAgent.js";
+import { validateEmptyRequest } from "../middleware/validateEmptyRequest.js";
 
 function invalid(res, message = "Invalid request.") {
   return res.status(400).json({ ok: false, error: { code: "INVALID_INPUT", message } });
@@ -28,7 +29,7 @@ export function createClaimRouter(deps = {}) {
   const verifyLimit = deps.verifyRateLimit || createClaimActionRateLimit();
   const confirmLimit = deps.confirmRateLimit || createClaimActionRateLimit();
 
-  router.post("/api/claims", auth, async (req, res, next) => {
+  router.post("/api/claims", auth, validateEmptyRequest({ query: true }), async (req, res, next) => {
     try {
       const parsed = startClaimSchema.safeParse(req.body);
       if (!parsed.success) return invalid(res, "A valid found item and optional lost item are required.");
@@ -43,16 +44,21 @@ export function createClaimRouter(deps = {}) {
     }
   });
 
-  router.get("/api/claims", auth, async (req, res, next) => {
+  router.get("/api/claims", auth, validateEmptyRequest({ query: true, body: true }), async (req, res, next) => {
     try {
       const claims = await repository.listClaims();
       const visible = [];
+      const itemReadCache = new Map();
+      const getCachedItem = (itemId) => {
+        if (!itemReadCache.has(itemId)) itemReadCache.set(itemId, repository.getItem(itemId));
+        return itemReadCache.get(itemId);
+      };
       for (const claim of claims) {
         if (req.user.role === "staff" || claim.claimantUid === req.user.uid) {
           visible.push(claim);
           continue;
         }
-        const found = await repository.getItem(claim.foundItemId);
+        const found = await getCachedItem(claim.foundItemId);
         if (found?.reporterUid === req.user.uid) visible.push(claim);
       }
       return res.status(200).json({ claims: visible.map((claim) => toClaimDTO(claim, req.user)) });
@@ -61,7 +67,7 @@ export function createClaimRouter(deps = {}) {
     }
   });
 
-  router.get("/api/claims/:id", auth, async (req, res, next) => {
+  router.get("/api/claims/:id", auth, validateEmptyRequest({ query: true, body: true }), async (req, res, next) => {
     try {
       const parsedId = claimIdSchema.safeParse(req.params.id);
       if (!parsedId.success) return invalid(res, "Invalid claim ID.");
@@ -84,7 +90,7 @@ export function createClaimRouter(deps = {}) {
     }
   });
 
-  router.post("/api/claims/:id/verify", auth, verifyLimit, async (req, res, next) => {
+  router.post("/api/claims/:id/verify", auth, verifyLimit, validateEmptyRequest({ query: true }), async (req, res, next) => {
     try {
       const parsedId = claimIdSchema.safeParse(req.params.id);
       if (!parsedId.success) return invalid(res, "Invalid claim ID.");
@@ -101,7 +107,7 @@ export function createClaimRouter(deps = {}) {
     }
   });
 
-  router.post("/api/claims/:id/handover/schedule", auth, async (req, res, next) => {
+  router.post("/api/claims/:id/handover/schedule", auth, validateEmptyRequest({ query: true }), async (req, res, next) => {
     try {
       const parsedId = claimIdSchema.safeParse(req.params.id);
       if (!parsedId.success) return invalid(res, "Invalid claim ID.");
@@ -118,7 +124,7 @@ export function createClaimRouter(deps = {}) {
     }
   });
 
-  router.post("/api/claims/:id/handover/confirm", auth, confirmLimit, async (req, res, next) => {
+  router.post("/api/claims/:id/handover/confirm", auth, confirmLimit, validateEmptyRequest({ query: true }), async (req, res, next) => {
     try {
       const parsedId = claimIdSchema.safeParse(req.params.id);
       if (!parsedId.success) return invalid(res, "Invalid claim ID.");

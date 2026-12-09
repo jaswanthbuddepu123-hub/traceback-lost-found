@@ -19,6 +19,7 @@ import {
   button,
   errorPanel,
   emptyMessage,
+  feedSummary,
   field,
   feedControls,
   handoverSummary,
@@ -152,7 +153,13 @@ function screen(title, children = []) {
 }
 
 function loadingCards(count = 4) {
-  return el("div", { className: "item-grid", "aria-busy": "true", "aria-label": "Loading items" },
+  return el("div", {
+    className: "item-grid",
+    "aria-busy": "true",
+    "aria-label": "Loading items",
+    role: "status",
+    "aria-live": "polite"
+  },
     Array.from({ length: count }, () => el("div", { className: "card skeleton-card", "aria-hidden": "true" }, [
       el("span", { className: "skeleton skeleton--short" }),
       el("span", { className: "skeleton skeleton--title" }),
@@ -162,36 +169,89 @@ function loadingCards(count = 4) {
   );
 }
 
-async function loadFeed(grid, filters, now = Date.now()) {
-  grid.replaceChildren(...Array.from(loadingCards().children));
+async function loadFeed(grid, filters, summary, more, state, append = false) {
+  const requestId = ++state.requestId;
+  const cursor = append ? state.nextCursor : null;
+  if (!append) {
+    state.items = [];
+    state.nextCursor = null;
+    grid.replaceChildren(...Array.from(loadingCards().children));
+  } else {
+    more.replaceChildren(loadingMessage("Loading more reports…"));
+  }
   grid.setAttribute("aria-busy", "true");
-  const params = new URLSearchParams();
-  if (filters.polarity) params.set("polarity", filters.polarity);
-  if (filters.category) params.set("category", filters.category);
-  const query = params.toString();
   try {
-    const data = await getJson(`/api/items${query ? `?${query}` : ""}`);
-    const activeItems = (data?.items || []).filter((item) => !["Closed_Expired", "Handed_Over"].includes(item.state));
+    const params = new URLSearchParams({ limit: "20" });
+    if (cursor) params.set("cursor", cursor);
+    const data = await getJson(`/api/items?${params.toString()}`);
+    if (requestId !== state.requestId) return;
+    const items = data?.items || [];
+    const existingIds = new Set(state.items.map((item) => item.id));
+    state.items = append
+      ? [...state.items, ...items.filter((item) => !existingIds.has(item.id))]
+      : items;
+    state.nextCursor = data?.nextCursor || null;
+    summary.replaceChildren(...feedSummary(data?.summary || {}).childNodes);
+    const activeItems = state.items.filter((item) =>
+      !["Closed_Expired", "Handed_Over"].includes(item.state) &&
+      (!filters.polarity || item.polarity === filters.polarity) &&
+      (!filters.category || item.category === filters.category)
+    );
     grid.removeAttribute("aria-busy");
-    if (!activeItems.length) {
-      grid.replaceChildren(el("div", { className: "empty-state" }, [
-        el("p", { textContent: "No lost or found items match your filters right now." }),
-        button("Clear filters", { className: "button button--secondary" })
-      ]));
-      grid.querySelector("button")?.addEventListener("click", () => {
-        filters.polarity = "";
-        filters.category = "";
-        document.getElementById("filter-polarity").value = "";
-        document.getElementById("filter-category").value = "";
-        loadFeed(grid, filters);
-      });
-      return;
+    if (!activeItems.length && !state.nextCursor) {
+      const empty = el("div", { className: "empty-state" }, [
+        icon("search", "icon icon--large"),
+        el("h2", { textContent: filters.polarity || filters.category ? "No reports match those filters" : "No active reports yet" }),
+        el("p", {
+          textContent: filters.polarity || filters.category
+            ? "Try broadening your search or clear the filters to see all reports."
+            : "New lost and found reports will appear here. Check back soon."
+        })
+      ]);
+      if (filters.polarity || filters.category) {
+        const clearButton = button("Clear filters", { className: "button button--secondary" });
+        clearButton.addEventListener("click", () => {
+          filters.polarity = "";
+          filters.category = "";
+          document.getElementById("filter-polarity").value = "";
+          document.getElementById("filter-category").value = "";
+          loadFeed(grid, filters, summary, more, state);
+        });
+        empty.append(clearButton);
+      }
+      grid.replaceChildren(empty);
+    } else {
+      activeItems.sort((left, right) => (right.createdAt || 0) - (left.createdAt || 0));
+      grid.replaceChildren(...activeItems.map((item) => itemCard(item)));
+      if (!activeItems.length) {
+        grid.append(el("p", {
+          className: "empty-state",
+          role: "status",
+          "aria-live": "polite",
+          textContent: "No reports on this page match your filters. Load more reports or broaden your search."
+        }));
+      }
     }
-    activeItems.sort((left, right) => (right.createdAt || 0) - (left.createdAt || 0));
-    grid.replaceChildren(...activeItems.map((item) => itemCard(item, { now })));
+    more.replaceChildren();
+    if (state.nextCursor) {
+      const loadMore = button("Load more reports", { className: "button button--secondary" });
+      loadMore.addEventListener("click", () => loadFeed(grid, filters, summary, more, state, true));
+      more.append(loadMore);
+    }
   } catch (error) {
+    if (requestId !== state.requestId) return;
     grid.removeAttribute("aria-busy");
-    grid.replaceChildren(errorPanel("Could not load items. Retry.", () => loadFeed(grid, filters)));
+    if (append) {
+      more.replaceChildren(errorPanel(
+        "We could not load more reports just now. Please try again.",
+        () => loadFeed(grid, filters, summary, more, state, true)
+      ));
+    } else {
+      grid.replaceChildren(errorPanel(
+        error.message || "We could not load reports just now. Please try again.",
+        () => loadFeed(grid, filters, summary, more, state)
+      ));
+    }
   }
 }
 
@@ -204,22 +264,25 @@ function renderFeed() {
       button("Report Found", { className: "button button--secondary" })
     ])
   ]);
+  const summary = feedSummary();
   const controls = feedControls();
   const grid = el("div", { className: "item-grid", dataset: { testid: "feed-grid" } });
+  const more = el("div", { className: "feed-pagination" });
+  const state = { items: [], nextCursor: null, requestId: 0 };
   const buttons = intro.querySelectorAll("button");
   buttons[0]?.addEventListener("click", () => go("#report-lost"));
   buttons[1]?.addEventListener("click", () => go("#report-found"));
   const filters = { polarity: "", category: "" };
   controls.querySelector("#filter-polarity")?.addEventListener("change", (event) => {
     filters.polarity = event.currentTarget.value;
-    loadFeed(grid, filters);
+    loadFeed(grid, filters, summary, more, state);
   });
   controls.querySelector("#filter-category")?.addEventListener("change", (event) => {
     filters.category = event.currentTarget.value;
-    loadFeed(grid, filters);
+    loadFeed(grid, filters, summary, more, state);
   });
-  page.append(intro, controls, el("h2", { className: "section-heading", textContent: "Latest reports" }), grid);
-  loadFeed(grid, filters);
+  page.append(intro, summary, controls, el("h2", { className: "section-heading", textContent: "Latest reports" }), grid, more);
+  loadFeed(grid, filters, summary, more, state);
   return page;
 }
 
@@ -243,25 +306,25 @@ function setFormErrors(form, errors) {
     const input = form.elements.namedItem(name);
     const error = form.querySelector(`#${name}-error`);
     if (input) input.setAttribute("aria-invalid", message ? "true" : "false");
-    if (error) error.textContent = message || "";
+    if (error) {
+      error.textContent = message || "";
+      if (message) {
+        error.setAttribute("role", "alert");
+        error.setAttribute("aria-live", "assertive");
+        error.setAttribute("aria-atomic", "true");
+      } else {
+        error.removeAttribute("role");
+        error.removeAttribute("aria-live");
+        error.removeAttribute("aria-atomic");
+      }
+    }
   }
 }
 
-function readPreview(file, container) {
-  container.replaceChildren();
-  if (!file) return;
-  const reader = new FileReader();
-  reader.addEventListener("load", () => {
-    if (typeof reader.result !== "string") return;
-    container.replaceChildren(el("img", {
-      className: "upload-preview",
-      src: reader.result,
-      alt: `Selected image preview: ${file.name}`,
-      loading: "lazy",
-      decoding: "async"
-    }));
-  });
-  reader.readAsDataURL(file);
+function formatFileSize(bytes) {
+  if (bytes < 1024) return `${bytes} bytes`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function renderReport(polarity) {
@@ -284,17 +347,52 @@ function renderReport(polarity) {
 
   const imageInput = form.elements.namedItem("image");
   const preview = form.querySelector("#image-preview");
+  const imageStatus = form.querySelector("#image-status");
+  const imageError = form.querySelector("#image-error");
+  const removePhotoButton = form.querySelector('[data-testid="remove-photo"]');
+  let previewUrl = null;
+  const clearPreview = (message = "No photo selected.") => {
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+      previewUrl = null;
+    }
+    preview.replaceChildren();
+    removePhotoButton.hidden = true;
+    imageStatus.textContent = message;
+  };
+
+  window.addEventListener("hashchange", () => clearPreview(), { once: true });
+  imageInput.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    imageInput.click();
+  });
   imageInput.addEventListener("change", () => {
     const file = imageInput.files?.[0] || null;
     const error = validateImageFile(file);
-    const errorNode = form.querySelector("#image-error");
-    errorNode.textContent = error || "";
+    clearPreview(error ? "The selected file was not accepted." : "No photo selected.");
+    imageError.textContent = error || "";
     imageInput.setAttribute("aria-invalid", error ? "true" : "false");
     if (error) {
-      preview.replaceChildren();
       return;
     }
-    readPreview(file, preview);
+    if (!file) return;
+    previewUrl = URL.createObjectURL(file);
+    preview.append(el("img", {
+      className: "upload-preview",
+      src: previewUrl,
+      alt: `Selected image preview: ${file.name}`,
+      decoding: "async"
+    }));
+    imageStatus.textContent = `Selected ${file.name} (${formatFileSize(file.size)}).`;
+    removePhotoButton.hidden = false;
+  });
+  removePhotoButton.addEventListener("click", () => {
+    imageInput.value = "";
+    imageInput.setAttribute("aria-invalid", "false");
+    imageError.textContent = "";
+    clearPreview();
+    imageInput.focus();
   });
 
   form.addEventListener("submit", async (event) => {
@@ -326,7 +424,7 @@ function renderReport(polarity) {
     body.append("eventTimestamp", String(timeValue));
     body.append("description", form.elements.namedItem("description").value.trim());
     if (found) body.append("privateFinderNote", form.elements.namedItem("privateFinderNote").value.trim());
-    if (file) body.append("image", file);
+    if (file) body.append(imageInput.name, file);
 
     try {
       const result = await postItem(body);
@@ -539,7 +637,12 @@ function renderMatches(itemId = "") {
 function showWorkflowError(container, message) {
   let notice = container.querySelector(".request-error");
   if (!notice) {
-    notice = el("p", { className: "error-summary request-error", role: "alert" });
+    notice = el("p", {
+      className: "error-summary request-error",
+      role: "alert",
+      "aria-live": "assertive",
+      "aria-atomic": "true"
+    });
     container.prepend(notice);
   }
   notice.textContent = message;
@@ -607,6 +710,7 @@ async function submitVerification(claimId, form, fields, submit, feedback) {
   feedback.textContent = "Evaluating answers privately...";
   feedback.hidden = false;
   feedback.setAttribute("role", "status");
+  feedback.setAttribute("aria-live", "polite");
   submit.disabled = true;
   submit.textContent = "Evaluating answers privately...";
   submit.setAttribute("aria-busy", "true");
@@ -635,6 +739,7 @@ async function submitVerification(claimId, form, fields, submit, feedback) {
     feedback.textContent = message;
     feedback.hidden = false;
     feedback.setAttribute("role", "alert");
+    feedback.setAttribute("aria-live", "assertive");
     submit.disabled = false;
     submit.textContent = "Submit Verification Answers";
     submit.removeAttribute("aria-busy");
@@ -666,7 +771,12 @@ function renderVerification(claimId) {
       textContent: "Answer these 3 questions about your item. Questions stay the same if you need to retry."
     });
     const { form, fields, submit } = verificationForm(claim);
-    const feedback = el("p", { className: "request-error", hidden: true });
+    const feedback = el("p", {
+      className: "request-error",
+      hidden: true,
+      "aria-live": "polite",
+      "aria-atomic": "true"
+    });
     form.append(feedback);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -879,7 +989,18 @@ function renderHandover(claimId) {
 function setFieldError(form, control, message) {
   const error = form.querySelector(`#${control.id}-error`);
   control.setAttribute("aria-invalid", message ? "true" : "false");
-  if (error) error.textContent = message || "";
+  if (error) {
+    error.textContent = message || "";
+    if (message) {
+      error.setAttribute("role", "alert");
+      error.setAttribute("aria-live", "assertive");
+      error.setAttribute("aria-atomic", "true");
+    } else {
+      error.removeAttribute("role");
+      error.removeAttribute("aria-live");
+      error.removeAttribute("aria-atomic");
+    }
+  }
 }
 
 function renderStaffTriage() {
@@ -981,6 +1102,10 @@ function activeRouteName(parsed) {
 }
 
 function renderRoute() {
+  if (window.location.hash === "#main-content") {
+    main.focus();
+    return;
+  }
   const parsed = parseHashRoute(window.location.hash || "#login");
   const user = getCurrentUser();
   if (parsed.route === "login") {

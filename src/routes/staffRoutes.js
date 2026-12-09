@@ -2,9 +2,10 @@ import { Router } from "express";
 import { z } from "zod";
 import { requireRole } from "../middleware/auth.js";
 import { toClaimDTO, toMatchDTO } from "../domain/privacy.js";
+import { validateEmptyRequest } from "../middleware/validateEmptyRequest.js";
 
 const logQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).default(50)
+  limit: z.coerce.number().int().min(1).max(500).default(50)
 }).strict();
 
 function logDTO(log) {
@@ -25,7 +26,7 @@ export function createStaffRouter(deps = {}) {
   const repository = deps.repository || deps.firestore;
   const auth = requireRole("staff", deps.sessionSecret ? { sessionSecret: deps.sessionSecret } : {});
 
-  router.get("/api/staff/triage", auth, async (_req, res, next) => {
+  router.get("/api/staff/triage", auth, validateEmptyRequest({ query: true, body: true }), async (_req, res, next) => {
     try {
       const [matches, claims] = await Promise.all([
         repository.listMatches(),
@@ -43,7 +44,7 @@ export function createStaffRouter(deps = {}) {
     }
   });
 
-  router.get("/api/staff/logs", auth, async (req, res, next) => {
+  router.get("/api/staff/logs", auth, validateEmptyRequest({ body: true }), async (req, res, next) => {
     try {
       const parsed = logQuerySchema.safeParse(req.query);
       if (!parsed.success) {
@@ -57,7 +58,7 @@ export function createStaffRouter(deps = {}) {
     }
   });
 
-  router.post("/api/staff/seed", auth, async (_req, res, next) => {
+  router.post("/api/staff/seed", auth, validateEmptyRequest({ query: true, body: true }), async (_req, res, next) => {
     if (deps.enabledDemoSeed !== true) {
       return res.status(404).json({ ok: false, error: { code: "NOT_FOUND", message: "Route not found." } });
     }

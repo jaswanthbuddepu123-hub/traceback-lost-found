@@ -26,6 +26,33 @@ export function createFirestoreService({ db }) {
     if (filters.mineOnly && filters.reporterUid) rows = rows.filter((item) => item.reporterUid === filters.reporterUid);
     return rows.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   }
+  async function listItemsPage(filters = {}) {
+    const limit = filters.limit ?? 20;
+    let query = collection("items").orderBy("createdAt", "desc");
+    if (filters.cursor) {
+      const cursor = await collection("items").doc(filters.cursor).get();
+      if (!cursor.exists) return { items: [], nextCursor: null, invalidCursor: true };
+      query = query.startAfter(cursor);
+    }
+    const snapshot = await query.limit(limit + 1).get();
+    const pageDocs = snapshot.docs.slice(0, limit);
+    let items = pageDocs.map((doc) => ({ id: doc.id, ...doc.data() }));
+    if (filters.polarity) items = items.filter((item) => item.polarity === filters.polarity);
+    if (filters.category) items = items.filter((item) => item.category === filters.category);
+    if (filters.state) items = items.filter((item) => item.state === filters.state);
+    const nextCursor = snapshot.docs.length > limit ? pageDocs.at(-1)?.id || null : null;
+    return { items, nextCursor, invalidCursor: false };
+  }
+  async function getFeedSummary() {
+    const count = async (query) => (await query.count().get()).data().count;
+    const [lost, found, matched, returned] = await Promise.all([
+      count(collection("items").where("polarity", "==", "LOST")),
+      count(collection("items").where("polarity", "==", "FOUND")),
+      count(collection("items").where("state", "in", ["Candidate_Matched", "Claim_Verified"])),
+      count(collection("items").where("state", "==", "Handed_Over"))
+    ]);
+    return { lost, found, matched, returned };
+  }
   async function updateItemState(itemId, state) {
     const item = await getItem(itemId);
     if (!item) return null;
@@ -273,7 +300,7 @@ export function createFirestoreService({ db }) {
     return updated;
   }
   return {
-    createItem, getItem, listItems, updateItemState, saveItemSecret, getItemSecret,
+    createItem, getItem, listItems, listItemsPage, getFeedSummary, updateItemState, saveItemSecret, getItemSecret,
     addAgentLog, findVerifiedClaimForItem, findLockedFoundIdsForReporter,
     listMatches, getMatch, saveMatch, updateMatch,
     createNotification, listNotifications, getNotification, updateNotificationRead,

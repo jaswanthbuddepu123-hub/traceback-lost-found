@@ -6,7 +6,24 @@ const ICON_PATHS = Object.freeze({
   warning: ["M12 3 2.8 20h18.4L12 3z", "M12 9v4", "M12 17h.01"],
   x: ["M6 6l12 12", "M18 6 6 18"],
   search: ["M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16z", "m17 17 4 4"],
-  shield: ["M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-3z", "m9 12 2 2 4-4"]
+  upload: ["M12 16V4", "m7 9 5-5 5 5", "M5 14v5h14v-5"],
+  shield: ["M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-3z", "m9 12 2 2 4-4"],
+  electronics: ["M7 3h10v18H7z", "M11 18h2"],
+  wallet: ["M3 6h18v14H3z", "M3 9h18", "M16 14h.01"],
+  keys: ["M14 8a5 5 0 1 1-9.9 1", "M9 10l10 10", "M16 17l2-2", "M18 19l2-2"],
+  bag: ["M5 8h14v13H5z", "M9 8V5a3 3 0 0 1 6 0v3"],
+  bottle: ["M9 3h6", "M10 3v5l-3 3v10h10V11l-3-3V3"],
+  documents: ["M6 3h9l3 3v15H6z", "M15 3v4h4", "M9 12h6", "M9 16h6"]
+});
+
+const CATEGORY_ICONS = Object.freeze({
+  Electronics: "electronics",
+  "Wallet/ID": "wallet",
+  Keys: "keys",
+  Bags: "bag",
+  "Bottle/Gear": "bottle",
+  Documents: "documents",
+  Other: "search"
 });
 
 export function icon(name, className = "icon") {
@@ -92,7 +109,14 @@ export function field({
   const labelNode = el("label", { htmlFor: id, textContent: label });
   const children = [labelNode, input];
   if (hint) children.push(el("p", { id: hintId, className: "field-hint", textContent: hint }));
-  children.push(el("p", { id: errorId, className: "field-error", textContent: error, role: error ? "alert" : undefined }));
+  children.push(el("p", {
+    id: errorId,
+    className: "field-error",
+    textContent: error,
+    role: error ? "alert" : undefined,
+    "aria-live": error ? "assertive" : undefined,
+    "aria-atomic": error ? "true" : undefined
+  }));
   return el("div", {
     className,
     dataset: { testid: `field-${id}` }
@@ -122,6 +146,35 @@ export function stateBadge(state) {
   ]);
 }
 
+export function feedSummary(summary = {}) {
+  const counts = [
+    ["Lost", summary.lost || 0],
+    ["Found", summary.found || 0],
+    ["Matched", summary.matched || 0],
+    ["Returned", summary.returned || 0]
+  ];
+  return el("dl", {
+    className: "feed-summary",
+    "aria-label": "Feed summary"
+  }, counts.flatMap(([label, count]) => [
+    el("div", { className: "feed-summary__item" }, [
+      el("dt", { textContent: label }),
+      el("dd", { textContent: String(count) })
+    ])
+  ]));
+}
+
+function categoryTile(category) {
+  const normalized = Object.hasOwn(CATEGORY_ICONS, category) ? category : "Other";
+  const categoryClass = normalized.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const label = String(category || "Other");
+  return el("div", {
+    className: `category-tile category-tile--${categoryClass}`,
+    role: "img",
+    "aria-label": `${label} category illustration; no photo available`
+  }, [icon(CATEGORY_ICONS[normalized], "icon icon--large")]);
+}
+
 export function confidenceBadge(tier, total) {
   const tone = tier === "High" ? "high" : tier === "Medium" ? "medium" : "low";
   const symbol = tier === "High" ? "check" : tier === "Medium" ? "warning" : "x";
@@ -149,17 +202,11 @@ export function itemCard(item, { now = Date.now(), actionLabel, onAction } = {})
         loading: "lazy",
         decoding: "async"
       })
-    : el("div", { className: "photo-placeholder" }, [
-        icon(item.polarity === "FOUND" ? "lock" : "search"),
-        el("span", {
-          textContent: item.polarity === "FOUND"
-            ? "Details hidden to protect the owner."
-            : "No photo"
-        })
-      ]);
+    : categoryTile(item.category);
   const details = el("div", { className: "item-details" }, [
     el("h3", { id: `title-${item.id}`, textContent: item.title }),
     el("p", { className: "item-summary", textContent: item.publicSummary || "" }),
+    el("span", { className: "privacy-chip" }, [icon("lock"), el("span", { textContent: "Private details protected" })]),
     el("p", { className: "item-meta", textContent: `${item.category || "Other"} · ${item.zoneName || "Campus"} · ${relativeTime(item.eventTimestamp, now)}` })
   ]);
   article.append(heading, image, details);
@@ -238,6 +285,8 @@ export function reportForm(polarity, values = {}, errors = {}) {
     id: "form-error-summary",
     className: "error-summary",
     role: "alert",
+    "aria-live": "assertive",
+    "aria-atomic": "true",
     tabIndex: -1,
     hidden: true
   });
@@ -291,23 +340,38 @@ export function reportForm(polarity, values = {}, errors = {}) {
   }
   const uploadHintId = "image-hint";
   form.append(el("div", { className: "field upload-field" }, [
-    el("label", { htmlFor: "image", textContent: found ? "Item photo (recommended)" : "Reference photo (optional)" }),
-    el("div", { className: "upload-box", dataset: { testid: "upload-box" } }, [
-      icon("search"),
-      el("span", { textContent: "Choose a JPEG, PNG, or WebP image (up to 5 MB)" }),
-      el("input", {
-        id: "image",
-        name: "image",
-        type: "file",
-        className: "visually-hidden-file",
-        accept: "image/jpeg,image/png,image/webp",
-        "aria-invalid": "false",
-        "aria-describedby": `${uploadHintId} image-error`
-      })
+    el("input", {
+      id: "item-photo",
+      name: "image",
+      type: "file",
+      className: "visually-hidden-file",
+      accept: "image/jpeg,image/png,image/webp",
+      "aria-invalid": "false",
+      "aria-describedby": `${uploadHintId} image-status image-error`
+    }),
+    el("label", { htmlFor: "item-photo", className: "upload-box", dataset: { testid: "upload-box" } }, [
+      icon("upload"),
+      el("span", { textContent: found ? "Item photo (recommended)" : "Reference photo (optional)" }),
+      el("span", { className: "field-hint", textContent: "Choose a JPEG, PNG, or WebP image (up to 5 MB)" })
     ]),
     el("p", { id: uploadHintId, className: "field-hint", textContent: "Photos are private and shown only when permitted." }),
+    el("p", {
+      id: "image-status",
+      className: "field-hint",
+      role: "status",
+      "aria-live": "polite",
+      "aria-atomic": "true",
+      textContent: "No photo selected."
+    }),
     el("p", { id: "image-error", className: "field-error", textContent: errors.image }),
-    el("div", { id: "image-preview" })
+    el("div", { id: "image-preview" }),
+    el("button", {
+      type: "button",
+      className: "button button--secondary",
+      hidden: true,
+      dataset: { testid: "remove-photo" },
+      textContent: "Remove photo"
+    })
   ]));
   const submit = button(found ? "Submit Found Report" : "Submit Lost Report", {
     type: "submit",
@@ -352,7 +416,12 @@ export function placeholderPanel(title, description = "Coming in the next build 
 }
 
 export function errorPanel(message, onRetry) {
-  const panel = el("div", { className: "error-panel", role: "alert" }, [
+  const panel = el("div", {
+    className: "error-panel",
+    role: "alert",
+    "aria-live": "assertive",
+    "aria-atomic": "true"
+  }, [
     icon("warning"),
     el("p", { textContent: message })
   ]);
@@ -377,6 +446,8 @@ export function verificationForm(claim) {
     id: "form-error-summary",
     className: "error-summary",
     role: "alert",
+    "aria-live": "assertive",
+    "aria-atomic": "true",
     tabIndex: -1,
     hidden: true
   });
@@ -393,6 +464,7 @@ export function verificationForm(claim) {
     el("p", {
       className: "attempt-count",
       role: "status",
+      "aria-live": "polite",
       textContent: `Attempts remaining: ${claim.attemptsRemaining} of 3.`
     }),
     el("p", {
@@ -568,11 +640,21 @@ export function ledgerEntry(log) {
 }
 
 export function loadingMessage(message) {
-  return el("p", { className: "loading-message", role: "status", textContent: message });
+  return el("p", {
+    className: "loading-message",
+    role: "status",
+    "aria-live": "polite",
+    textContent: message
+  });
 }
 
 export function emptyMessage(message) {
-  return el("p", { className: "empty-state", role: "status", textContent: message });
+  return el("p", {
+    className: "empty-state",
+    role: "status",
+    "aria-live": "polite",
+    textContent: message
+  });
 }
 
 export function sectionError(message, retry) {

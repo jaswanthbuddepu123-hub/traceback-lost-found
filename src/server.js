@@ -7,6 +7,7 @@ import { createStorageService } from "./services/storageService.js";
 import { createMemoryServices } from "./services/memoryService.js";
 import { createGeminiService } from "./services/geminiService.js";
 import { createSeedService } from "./services/seedService.js";
+import { logger } from "./services/logger.js";
 
 let geminiClient = null;
 if (env.GEMINI_API_KEY) {
@@ -57,14 +58,14 @@ const app = createApp({
 });
 
 const server = app.listen(env.PORT, () => {
-  console.log(`TraceBack listening on port ${env.PORT} (${env.NODE_ENV})`);
+  logger.info("TraceBack listening", { port: env.PORT, environment: env.NODE_ENV });
 });
 
 function shutdown(signal) {
-  console.log(`Received ${signal}; shutting down HTTP server...`);
+  logger.info("HTTP server shutdown requested", { signal });
   server.close((err) => {
     if (err) {
-      console.error("Error closing server:", err);
+      logger.error("HTTP server shutdown failed", err);
       process.exit(1);
     }
     process.exit(0);

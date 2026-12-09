@@ -20,6 +20,30 @@ export class FakeRepository {
     if (filters.mineOnly || filters.reporterUid) rows = rows.filter((item) => item.reporterUid === filters.reporterUid);
     return rows.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   }
+  async listItemsPage(filters = {}) {
+    let rows = await this.listItems(filters);
+    if (filters.cursor) {
+      const index = rows.findIndex((item) => item.id === filters.cursor);
+      if (index < 0) return { items: [], nextCursor: null, invalidCursor: true };
+      rows = rows.slice(index + 1);
+    }
+    const limit = filters.limit ?? 20;
+    const page = rows.slice(0, limit);
+    return {
+      items: page,
+      nextCursor: rows.length > limit ? page.at(-1)?.id || null : null,
+      invalidCursor: false
+    };
+  }
+  async getFeedSummary() {
+    const items = [...this.items.values()];
+    return {
+      lost: items.filter((item) => item.polarity === "LOST").length,
+      found: items.filter((item) => item.polarity === "FOUND").length,
+      matched: items.filter((item) => ["Candidate_Matched", "Claim_Verified"].includes(item.state)).length,
+      returned: items.filter((item) => item.state === "Handed_Over").length
+    };
+  }
   async updateItemState(id, state) {
     if (!this.items.has(id)) return null;
     const item = { ...this.items.get(id), state, updatedAt: Date.now() };

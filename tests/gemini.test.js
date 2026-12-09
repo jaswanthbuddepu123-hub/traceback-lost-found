@@ -77,3 +77,34 @@ test("compareItems sends only public fields and retries invalid JSON once", asyn
   const failService = createGeminiService({ client: failClient, apiKey: "test-key", timeoutMs: 100, maxRetries: 1 });
   assert.equal(await failService.compareItems({ lost: {}, found: {} }), null);
 });
+
+test("compareItems reuses cached results for unchanged public inputs", async () => {
+  let calls = 0;
+  const client = { models: { generateContent: async () => {
+    calls += 1;
+    return validResponse(JSON.stringify({
+      imageScore: null,
+      descriptionScore: 0.7,
+      rationale: "Similar public descriptions."
+    }));
+  } } };
+  const service = createGeminiService({ client, apiKey: "test-key", timeoutMs: 100 });
+  const lost = { title: "Blue pouch", category: "Bags", tags: ["blue"], publicSummary: "A small blue pouch." };
+  const found = { title: "Blue pouch", category: "Bags", tags: ["blue"], publicSummary: "A small blue pouch." };
+  const input = { lost, found };
+
+  const results = await Promise.all([
+    service.compareItems(input),
+    service.compareItems(input)
+  ]);
+  assert.equal(calls, 1);
+  assert.equal(results[0].descriptionScore, 0.7);
+  assert.equal(results[1].descriptionScore, 0.7);
+  await service.compareItems({
+    lost: { ...lost, rawDescription: "changed private text" },
+    found: { ...found, hiddenTraits: ["changed hidden text"] }
+  });
+  assert.equal(calls, 1);
+  await service.compareItems({ lost: { ...lost, title: "Red pouch" }, found });
+  assert.equal(calls, 2);
+});

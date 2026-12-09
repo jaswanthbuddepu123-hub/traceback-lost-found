@@ -4,6 +4,7 @@ import { toMatchDTO, toPublicItemDTO } from "../domain/privacy.js";
 import { canTransitionItem } from "../domain/stateMachine.js";
 import { requireAuth } from "../middleware/auth.js";
 import { createMatchRateLimit } from "../middleware/rateLimit.js";
+import { validateEmptyRequest } from "../middleware/validateEmptyRequest.js";
 
 const itemIdSchema = z.string().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/);
 const matchIdSchema = z.string().min(3).max(202).regex(/^[A-Za-z0-9_-]+$/);
@@ -19,7 +20,7 @@ export function createMatchRouter(deps = {}) {
   const auth = requireAuth(deps.sessionSecret ? { sessionSecret: deps.sessionSecret } : {});
   const limiter = deps.matchRateLimit || createMatchRateLimit();
 
-  router.get("/api/matches", auth, limiter, async (req, res, next) => {
+  router.get("/api/matches", auth, limiter, validateEmptyRequest({ body: true }), async (req, res, next) => {
     try {
       const parsed = querySchema.safeParse(req.query);
       if (!parsed.success) return res.status(400).json({ ok: false, error: { code: "INVALID_QUERY", message: "Invalid match query." } });
@@ -36,13 +37,18 @@ export function createMatchRouter(deps = {}) {
           match.lostReporterUid === req.user.uid || match.foundReporterUid === req.user.uid
         );
       }
+      const itemReadCache = new Map();
+      const getCachedItem = (itemId) => {
+        if (!itemReadCache.has(itemId)) itemReadCache.set(itemId, repository.getItem(itemId));
+        return itemReadCache.get(itemId);
+      };
       const results = await Promise.all(matches.map(async (match) => {
         const dto = toMatchDTO(match, req.user.role);
         if (req.user.role === "staff") return dto;
         const otherItemId = match.lostReporterUid === req.user.uid
           ? match.foundItemId
           : match.lostItemId;
-        const otherItem = await repository.getItem(otherItemId);
+        const otherItem = await getCachedItem(otherItemId);
         return {
           ...dto,
           otherItem: otherItem ? toPublicItemDTO(otherItem, req.user, { isVerifiedClaimant: false }) : null
@@ -54,7 +60,7 @@ export function createMatchRouter(deps = {}) {
     }
   });
 
-  router.post("/api/matches/:id/select", auth, async (req, res, next) => {
+  router.post("/api/matches/:id/select", auth, validateEmptyRequest({ query: true, body: true }), async (req, res, next) => {
     try {
       const parsedId = matchIdSchema.safeParse(req.params.id);
       if (!parsedId.success) return res.status(400).json({ ok: false, error: { code: "INVALID_ID", message: "Invalid match ID." } });

@@ -58,7 +58,13 @@ export async function signOut() {
 }
 
 export function renderLogin(container, onSignedIn) {
-  const status = el("p", { className: "login-error", role: "alert", id: "login-error" });
+  const status = el("p", {
+    className: "login-status",
+    role: "status",
+    "aria-live": "polite",
+    "aria-atomic": "true",
+    id: "login-error"
+  });
   const cards = PERSONAS.map((persona) => {
     const action = button(`Sign in as ${persona.name}`, {
       className: "persona-button",
@@ -79,6 +85,8 @@ export function renderLogin(container, onSignedIn) {
       } catch (error) {
         status.textContent = error.message || "Sign-in could not be completed.";
         status.className = "login-error";
+        status.setAttribute("role", "alert");
+        status.setAttribute("aria-live", "assertive");
         for (const control of container.querySelectorAll("button")) control.disabled = false;
       }
     });

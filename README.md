@@ -26,6 +26,70 @@ The in-memory item, claim, notification, and image data is lost when the
 process stops. Firestore remains the default, and startup rejects the memory
 store when `NODE_ENV=production`.
 
+## Environment Variables
+
+| Variable | Purpose |
+| --- | --- |
+| `PORT` | HTTP port; defaults to `8080`. |
+| `NODE_ENV` | `development`, `test`, or `production`; production requires explicit secrets. |
+| `DATA_STORE` | `firestore` by default; `memory` is an optional, disposable local demo only. |
+| `GOOGLE_CLOUD_PROJECT` | Google Cloud project used by Firestore and Cloud Storage clients. |
+| `GCS_BUCKET` | Private Cloud Storage bucket for uploaded item photos. |
+| `GEMINI_API_KEY` | Gemini API credential; leave empty to use the safe non-AI fallbacks locally. |
+| `GEMINI_MODEL` | Gemini model name; defaults to `gemini-2.5-flash`. |
+| `SESSION_SECRET` | Signs authenticated session cookies; required in production. |
+| `PIN_SECRET` | Derives claimant handover PINs; required in production. |
+| `ENABLE_DEMO_LOGIN` | Enables the demo persona login endpoint. |
+| `ENABLE_DEMO_SEED` | Enables repeatable demo data seeding; disable outside controlled demos. |
+
+Use Application Default Credentials locally for Google Cloud access. On Cloud
+Run, use the runtime service account and inject `GEMINI_API_KEY`,
+`SESSION_SECRET`, and `PIN_SECRET` from Secret Manager as shown in the deploy
+steps below. Never put credentials in source control.
+
+## Google Services Used
+
+| Service | Purpose | Implementation |
+| --- | --- | --- |
+| Gemini | Extracts item profiles, compares public lost/found details, and drafts/verifies ownership questions. | `src/server.js:13-14`, `src/services/geminiService.js:21,66,82,151,174` |
+| Cloud Firestore | Persists items, matches, claims, notifications, and agent logs; supports bounded feed pages and totals. | `src/config/gcp.js:11-21`, `src/services/firestoreService.js:7,29` |
+| Cloud Storage | Stores private item images; the app serves them through an authenticated image route. | `src/config/gcp.js:24-42`, `src/services/storageService.js:3-20` |
+| Secret Manager | Provides the Gemini and application secrets to Cloud Run as environment variables; the app validates them at startup. | Cloud Run deployment steps 4-6 below; `src/config/env.js:10-28` |
+| Cloud Logging | Cloud Run collects structured JSON records written to standard output/error, including severity and timestamp. | `src/services/logger.js:1-31` |
+
+Firestore and Cloud Storage use the Cloud Run service account through
+Application Default Credentials. The bucket must remain private; item photos
+are uploaded and streamed by the server, not exposed through public URLs.
+
+## Problem Statement Alignment
+
+| TraceBack feature | Problem it addresses |
+| --- | --- |
+| Structured lost/found reports with campus zones and times | Reports are scattered and hard to compare consistently. |
+| Cheap prefiltering, scoring, and Gemini comparison | Manual searching is slow; ranking narrows staff and owner review to plausible pairs. |
+| Hidden finder clues, private image access, and allowlisted responses | Public reports can expose identifying details or invite false claims. |
+| Frozen ownership questions with a three-attempt limit | A claimant must demonstrate knowledge without seeing the private answers. |
+| Claimant-only PIN and staff/finder handover confirmation | Verified ownership still needs a controlled, traceable physical return. |
+| User alerts, staff triage, and the agent ledger | Owners and staff need timely coordination and an audit trail. |
+| Simulated email/SMS outbox | The demo can show notification intent without sending real messages. |
+
+## Agents
+
+The five task agents are `IntakeAgent` (validates and stores a report),
+`MatchingAgent` (filters, scores, and saves likely pairs),
+`VerificationAgent` (freezes questions and evaluates ownership attempts),
+`HandoverAgent` (schedules pickup and confirms the PIN), and
+`NotificationAgent` (writes safe in-app alerts and simulated external messages).
+`orchestrator.js` coordinates the report, matching, verification, and handover
+flows; it is a coordinator rather than a sixth task agent.
+
+## Cloud Run Logging
+
+The server writes one-line JSON records with Cloud Logging's `severity` field
+and a timestamp. Error logs include only safe error codes and HTTP status—not
+exception messages, request bodies, credentials, or PINs. Cloud Run automatically
+collects these standard output/error records.
+
 Check health locally:
 
 ```bash

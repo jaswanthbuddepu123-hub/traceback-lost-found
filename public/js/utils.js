@@ -156,8 +156,15 @@ function isSafeHref(value) {
 
 function isSafeSrc(value) {
   if (typeof value !== "string") return false;
-  return /^\/api\/items\/[A-Za-z0-9_-]{1,100}\/image$/.test(value) ||
-    /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value);
+  if (/^\/api\/items\/[A-Za-z0-9_-]{1,100}\/image$/.test(value) ||
+      /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value)) return true;
+  if (!value.startsWith("blob:") || typeof globalThis.location?.origin !== "string") return false;
+  try {
+    const blobUrl = new URL(value);
+    return blobUrl.protocol === "blob:" && blobUrl.origin === globalThis.location.origin;
+  } catch {
+    return false;
+  }
 }
 
 function appendChild(parent, child) {
