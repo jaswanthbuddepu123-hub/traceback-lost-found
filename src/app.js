@@ -1,0 +1,66 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import express from "express";
+import helmet from "helmet";
+import { createHealthRouter } from "./routes/healthRoutes.js";
+import { errorHandler } from "./middleware/errorHandler.js";
+import { createAuthRouter } from "./routes/authRoutes.js";
+import { createItemRouter } from "./routes/itemRoutes.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.resolve(__dirname, "../public");
+
+/**
+ * Builds and returns the configured Express application without starting a listener,
+ * allowing tests to bind to ephemeral ports cleanly.
+ */
+export function createApp({ checkFirestore, sessionSecret, enabledDemoLogin, repository, firestore, storage, gemini, ...rest } = {}) {
+  const app = express();
+
+  // Trust Cloud Run load balancer proxy headers for client IP / HTTPS detection
+  app.set("trust proxy", 1);
+  app.disable("x-powered-by");
+
+  app.use(helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'"],
+        imgSrc: ["'self'", "data:"],
+        connectSrc: ["'self'"],
+        fontSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        frameAncestors: ["'none'"]
+      }
+    }
+  }));
+  app.use(express.json({ limit: "100kb" }));
+
+  app.use(createHealthRouter({ checkFirestore }));
+  app.use(createAuthRouter({ sessionSecret, enabled: enabledDemoLogin }));
+  app.use(createItemRouter({
+    sessionSecret,
+    repository: repository || firestore,
+    storage,
+    gemini,
+    ...rest
+  }));
+
+  app.use(express.static(PUBLIC_DIR));
+
+  // Return clean JSON 404 for unknown routes rather than default HTML error pages
+  app.use((req, res) => {
+    res.status(404).json({
+      ok: false,
+      error: {
+        code: "NOT_FOUND",
+        message: `Route not found: ${req.method} ${req.originalUrl}`
+      }
+    });
+  });
+
+  app.use(errorHandler);
+
+  return app;
+}

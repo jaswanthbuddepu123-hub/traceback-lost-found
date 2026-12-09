@@ -1,0 +1,10 @@
+node_modules
+.git
+docs
+tests
+.env
+.env.*
+*.log
+service-account*.json
+*credentials*.json
+*-key.json
