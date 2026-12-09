@@ -3,7 +3,7 @@ import { itemReportSchema, itemQuerySchema } from "../validators/itemValidator.j
 import { requireAuth } from "../middleware/auth.js";
 import { createItemRateLimit } from "../middleware/rateLimit.js";
 import { itemUpload, validateImageMagic } from "../middleware/upload.js";
-import { toPublicItemDTO } from "../domain/privacy.js";
+import { toMatchDTO, toPublicItemDTO } from "../domain/privacy.js";
 import { canTransitionItem } from "../domain/stateMachine.js";
 import { handleNewReport } from "../agents/orchestrator.js";
 
@@ -32,7 +32,10 @@ export function createItemRouter(deps = {}) {
       };
       const result = await handleNewReport(body, req.file, req.user, { ...deps, repository });
       const access = { isVerifiedClaimant: false };
-      return res.status(201).json({ item: toPublicItemDTO(result.item, req.user, access) });
+      return res.status(201).json({
+        item: toPublicItemDTO(result.item, req.user, access),
+        matches: (result.matches || []).map((match) => toMatchDTO(match, req.user.role))
+      });
     } catch (error) {
       return next(error);
     }

@@ -6,6 +6,8 @@ import { createHealthRouter } from "./routes/healthRoutes.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { createAuthRouter } from "./routes/authRoutes.js";
 import { createItemRouter } from "./routes/itemRoutes.js";
+import { createMatchRouter } from "./routes/matchRoutes.js";
+import { createNotificationRouter } from "./routes/notificationRoutes.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "../public");
@@ -39,13 +41,16 @@ export function createApp({ checkFirestore, sessionSecret, enabledDemoLogin, rep
 
   app.use(createHealthRouter({ checkFirestore }));
   app.use(createAuthRouter({ sessionSecret, enabled: enabledDemoLogin }));
-  app.use(createItemRouter({
+  const routeDependencies = {
     sessionSecret,
     repository: repository || firestore,
     storage,
     gemini,
     ...rest
-  }));
+  };
+  app.use(createItemRouter(routeDependencies));
+  app.use(createMatchRouter(routeDependencies));
+  app.use(createNotificationRouter(routeDependencies));
 
   app.use(express.static(PUBLIC_DIR));
 

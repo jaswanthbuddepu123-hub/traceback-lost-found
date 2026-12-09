@@ -1,9 +1,5 @@
 import * as intakeAgent from "./intakeAgent.js";
-
-export function runMatchingHook() {
-  // Matching is intentionally empty; matching and verification start in Phase 5.4.
-  return null;
-}
+import * as matchingAgent from "./matchingAgent.js";
 
 export async function handleNewReport(payload, file, user, deps) {
   // Accept a combined-object form as well as positional arguments.
@@ -17,6 +13,31 @@ export async function handleNewReport(payload, file, user, deps) {
   const result = await (typeof runner === "function"
     ? runner({ input: payload, file, user }, deps)
     : runner.run({ input: payload, file, user }, deps));
-  runMatchingHook();
-  return result;
+  const item = result?.item || result;
+  let matches = [];
+  const matcher = deps?.matchingAgent?.findMatchesForItem || deps?.matchingAgent || matchingAgent.findMatchesForItem;
+  try {
+    const now = typeof deps?.now === "function"
+      ? deps.now()
+      : (typeof deps?.now === "number" ? deps.now : Date.now());
+    matches = await (typeof matcher === "function"
+      ? matcher(item, deps, now)
+      : matcher.findMatchesForItem(item, deps, now));
+  } catch {
+    try {
+      const repository = deps?.repository || deps?.firestore;
+      await repository?.addAgentLog({
+        agentName: "MatchingAgent",
+        action: "MATCH_FAILED",
+        itemId: item?.id || null,
+        claimId: null,
+        usedGemini: false,
+        summary: "Matching could not be completed for this report."
+      });
+    } catch {
+      console.error("[matching] failed; MATCH_FAILED could not be persisted.");
+    }
+    matches = [];
+  }
+  return { item, matches };
 }

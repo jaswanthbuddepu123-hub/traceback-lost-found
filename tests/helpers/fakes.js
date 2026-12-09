@@ -4,6 +4,8 @@ export class FakeRepository {
     this.secrets = new Map();
     this.logs = [];
     this.claims = [];
+    this.matches = new Map();
+    this.notifications = new Map();
   }
   async createItem(item) { this.items.set(item.id, { ...item }); return { ...this.items.get(item.id) }; }
   async getItem(id) { return this.items.has(id) ? { ...this.items.get(id) } : null; }
@@ -27,6 +29,34 @@ export class FakeRepository {
   async findVerifiedClaimForItem(itemId, uid) {
     return this.claims.find((claim) => claim.foundItemId === itemId && claim.claimantUid === uid && claim.state === "Verified") || null;
   }
+  async findLockedFoundIdsForReporter(uid) {
+    return new Set(this.claims
+      .filter((claim) => claim.claimantUid === uid && claim.state === "Rejected_Locked")
+      .map((claim) => claim.foundItemId));
+  }
+  async listMatches() { return [...this.matches.values()].map((match) => ({ ...match })); }
+  async getMatch(id) { return this.matches.has(id) ? { ...this.matches.get(id) } : null; }
+  async saveMatch(match) { this.matches.set(match.id, { ...match }); return { ...match }; }
+  async updateMatch(id, changes) {
+    if (!this.matches.has(id)) return null;
+    const updated = { ...this.matches.get(id), ...changes };
+    this.matches.set(id, updated);
+    return { ...updated };
+  }
+  async createNotification(notification) {
+    const id = notification.id || `notification-${this.notifications.size + 1}`;
+    const value = { ...notification, id };
+    this.notifications.set(id, value);
+    return { ...value };
+  }
+  async listNotifications() { return [...this.notifications.values()].map((notification) => ({ ...notification })); }
+  async getNotification(id) { return this.notifications.has(id) ? { ...this.notifications.get(id) } : null; }
+  async updateNotificationRead(id, read) {
+    if (!this.notifications.has(id)) return null;
+    const updated = { ...this.notifications.get(id), read: Boolean(read) };
+    this.notifications.set(id, updated);
+    return { ...updated };
+  }
 }
 
 export class FakeStorage {
@@ -37,12 +67,22 @@ export class FakeStorage {
     return path;
   }
   async readImageStream(path) { return this.files.get(path)?.buffer || null; }
+  async readImageBuffer(path) { return this.files.get(path)?.buffer || null; }
 }
 
 export class FakeGemini {
-  constructor(profile = null) { this.profile = profile; this.calls = 0; }
+  constructor(profile = null, comparison = null) {
+    this.profile = profile;
+    this.comparison = comparison;
+    this.calls = 0;
+    this.comparisonCalls = 0;
+  }
   async extractItemProfile() {
     this.calls += 1;
     return this.profile;
+  }
+  async compareItems() {
+    this.comparisonCalls += 1;
+    return this.comparison;
   }
 }

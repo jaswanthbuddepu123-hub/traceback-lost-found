@@ -11,7 +11,7 @@ export const intakeProfileSchema = z.object({
 export const matchComparisonSchema = z.object({
   imageScore: z.number().min(0).max(1).nullable(),
   descriptionScore: z.number().min(0).max(1),
-  rationale: z.string().trim().min(1).max(500)
+  rationale: z.string().trim().min(1).max(200)
 }).strict();
 
 export const questionsSchema = z.object({

@@ -36,3 +36,44 @@ test("Gemini prompt wraps untrusted text and uses system instructions", async ()
   assert.match(JSON.stringify(captured.contents), /ignore previous instructions/);
   assert.match(captured.config.systemInstruction, /untrusted data/);
 });
+
+test("compareItems sends only public fields and retries invalid JSON once", async () => {
+  let captured;
+  let calls = 0;
+  const client = { models: { generateContent: async (options) => {
+    captured = options;
+    calls += 1;
+    if (calls === 1) return validResponse("{invalid");
+    return validResponse(JSON.stringify({ imageScore: 0.8, descriptionScore: 0.7, rationale: "Similar general category and color." }));
+  } } };
+  const service = createGeminiService({ client, apiKey: "test-key", timeoutMs: 100 });
+  const result = await service.compareItems({
+    lost: {
+      title: "Blue pouch",
+      category: "Bags",
+      tags: ["blue"],
+      publicSummary: "A small blue pouch.",
+      rawDescription: "LOST_RAW_SECRET_SENTINEL"
+    },
+    found: {
+      title: "Blue pouch",
+      category: "Bags",
+      tags: ["blue"],
+      publicSummary: "A small blue pouch.",
+      rawDescription: "FOUND_RAW_SECRET_SENTINEL",
+      hiddenTraits: ["HIDDEN_TRAIT_SENTINEL"],
+      privateFinderNote: "PRIVATE_NOTE_SENTINEL"
+    }
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.imageScore, null);
+  const prompt = JSON.stringify(captured.contents);
+  for (const secret of ["LOST_RAW_SECRET_SENTINEL", "FOUND_RAW_SECRET_SENTINEL", "HIDDEN_TRAIT_SENTINEL", "PRIVATE_NOTE_SENTINEL"]) {
+    assert.equal(prompt.includes(secret), false);
+  }
+  assert.match(prompt, /<user_input>/);
+
+  const failClient = { models: { generateContent: async () => validResponse("not-json") } };
+  const failService = createGeminiService({ client: failClient, apiKey: "test-key", timeoutMs: 100, maxRetries: 1 });
+  assert.equal(await failService.compareItems({ lost: {}, found: {} }), null);
+});

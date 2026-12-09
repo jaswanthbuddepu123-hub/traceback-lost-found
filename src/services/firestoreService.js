@@ -52,5 +52,58 @@ export function createFirestoreService({ db }) {
     );
     return claim || null;
   }
-  return { createItem, getItem, listItems, updateItemState, saveItemSecret, getItemSecret, addAgentLog, findVerifiedClaimForItem };
+  async function findLockedFoundIdsForReporter(uid) {
+    const snapshot = await collection("claims").get();
+    return new Set(snapshot.docs
+      .map((doc) => doc.data())
+      .filter((claim) => claim.claimantUid === uid && claim.state === "Rejected_Locked")
+      .map((claim) => claim.foundItemId)
+      .filter((id) => typeof id === "string"));
+  }
+  async function listMatches() {
+    const snapshot = await collection("matches").get();
+    return snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+  }
+  async function getMatch(matchId) {
+    const snapshot = await collection("matches").doc(matchId).get();
+    return snapshot.exists ? { id: snapshot.id, ...snapshot.data() } : null;
+  }
+  async function saveMatch(match) {
+    await collection("matches").doc(match.id).set(match);
+    return match;
+  }
+  async function updateMatch(matchId, changes) {
+    const current = await getMatch(matchId);
+    if (!current) return null;
+    const updated = { ...current, ...changes };
+    await collection("matches").doc(matchId).set(updated, { merge: true });
+    return updated;
+  }
+  async function createNotification(notification) {
+    const id = notification.id || crypto.randomUUID();
+    const document = { ...notification, id };
+    await collection("notifications").doc(id).set(document);
+    return document;
+  }
+  async function listNotifications() {
+    const snapshot = await collection("notifications").get();
+    return snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+  }
+  async function getNotification(notificationId) {
+    const snapshot = await collection("notifications").doc(notificationId).get();
+    return snapshot.exists ? { id: snapshot.id, ...snapshot.data() } : null;
+  }
+  async function updateNotificationRead(notificationId, read) {
+    const current = await getNotification(notificationId);
+    if (!current) return null;
+    const updated = { ...current, read: Boolean(read) };
+    await collection("notifications").doc(notificationId).set({ read: updated.read }, { merge: true });
+    return updated;
+  }
+  return {
+    createItem, getItem, listItems, updateItemState, saveItemSecret, getItemSecret,
+    addAgentLog, findVerifiedClaimForItem, findLockedFoundIdsForReporter,
+    listMatches, getMatch, saveMatch, updateMatch,
+    createNotification, listNotifications, getNotification, updateNotificationRead
+  };
 }

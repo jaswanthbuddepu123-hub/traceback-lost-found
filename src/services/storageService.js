@@ -12,5 +12,10 @@ export function createStorageService({ bucket }) {
   async function readImageStream(path) {
     return bucket.file(path).createReadStream();
   }
-  return { uploadImage, readImageStream };
+  async function readImageBuffer(path) {
+    if (!bucket) throw new TypeError("Cloud Storage bucket is required.");
+    const [buffer] = await bucket.file(path).download();
+    return buffer;
+  }
+  return { uploadImage, readImageStream, readImageBuffer };
 }
